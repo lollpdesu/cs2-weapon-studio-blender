@@ -1,0 +1,20 @@
+schema_version = "1.0.0"
+
+id = "cs2_weapon_studio"
+version = "1.0.0"
+name = "CS2 Weapon Studio"
+tagline = "CS2 weapons, skins, gloves, stickers and charms"
+maintainer = "Lollp"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+
+license = ["SPDX:MIT"]
+copyright = [
+  "2026 Lollp",
+  "2020 REDxEYE (SourceIO subset, MIT)",
+]
+tags = ["Import-Export", "Material", "Node"]
+
+[permissions]
+files = "Read the CS2 game files, cache item list, textures and icons"

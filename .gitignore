@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.zip
+*.blend1
+charm_check.blend
+.DS_Store
+Thumbs.db
+.superdesign/
