@@ -597,9 +597,12 @@ class CS2STUDIO_OT_select(bpy.types.Operator):
 
 # ====================================================================== import
 
-def _image_name(vtex_path, suffix=""):
+def _image_name(vtex_path, suffix="", game=None):
     base = os.path.basename(vtex_path).rsplit(".", 1)[0]
-    name = "CS2 " + base + suffix
+    # the Perfect World layer has textures with the same names as the normal ones: keep their images apart
+    full = vtex_path if vtex_path.endswith("_c") else vtex_path + "_c"
+    pw = game is not None and game.layer_of(full)
+    name = ("CS2 PW " if pw else "CS2 ") + base + suffix
     if len(name) > 63:
         name = name[:63]
     return name
@@ -713,9 +716,9 @@ def load_sticker(context, sticker):
             aspect = info["width"] / max(1, info["height"])
         for prop, channel, colorspace in targets:
             if channel is None:
-                img = _make_image(_image_name(vtex), arr, colorspace)
+                img = _make_image(_image_name(vtex, game=game), arr, colorspace)
             else:
-                img = _make_image(_image_name(vtex, " %s" % "RGBA"[channel]),
+                img = _make_image(_image_name(vtex, " %s" % "RGBA"[channel], game),
                                   np.ascontiguousarray(arr[..., channel]), colorspace)
             images[prop] = img
     return vmat, images, aspect
@@ -835,7 +838,7 @@ def load_weapon_mask(context, key, legacy=False, vmat_path=None):
     if path is None:
         return None
     arr, _info = cd.read_texture(game.read(path))
-    return _make_image(_image_name(path, " R"), np.ascontiguousarray(arr[..., 0]), 'Non-Color')
+    return _make_image(_image_name(path, " R", game), np.ascontiguousarray(arr[..., 0]), 'Non-Color')
 
 
 class CS2STUDIO_OT_import(bpy.types.Operator):

@@ -33,10 +33,10 @@ SRGB = ("g_tSurface", "g_tSubstrate", "g_tGrime", "g_tPattern")
 
 # ---------------------------------------------------------------------- parameters
 
-def params(game, compmat, target_vmat, seed, wear):
+def params(game, compmat, target_vmat, seed, wear, seed_alt=None):
     """{name: value} for the pass: every shader default, then the compositor template, the finish's own material,
     the wear and the rolled placement (as the composite material copies them), then the derived values."""
-    ev = cp.evaluate(game, compmat, target_vmat, seed=seed, wear=wear)
+    ev = cp.evaluate(game, compmat, target_vmat, seed=seed, wear=wear, seed_alt=seed_alt)
     values = getattr(ev, "values", {})
     P = {}
     for name, (default, _e) in glove2_params.PARAMS.items():
@@ -50,7 +50,8 @@ def params(game, compmat, target_vmat, seed, wear):
     for k, v in values.get("instance_params", {}).items():
         if v is not None and not isinstance(v, str):
             P[k] = tuple(v) if isinstance(v, (list, tuple)) else (float(v),) * 4
-    P["g_bFlipFixup"] = (0.0,) * 4
+    # the pass decides by the hand ("left" attribute of the target material)
+    P["g_bFlipFixup"] = (_num(ev.passes.get("g_tColor", {}).get("g_bFlipFixup") or 0.0),) * 4
 
     def texture_average(path):
         raw = game.read(path if path.endswith("_c") else path + "_c")
@@ -83,11 +84,11 @@ def _num(v):
 
 # ---------------------------------------------------------------------- the pass
 
-def composite(game, compmat, target_vmat, seed=0, wear=0.1, size=1024):
-    P = params(game, compmat, target_vmat, seed, wear)
+def composite(game, compmat, target_vmat, seed=0, wear=0.1, size=1024, seed_alt=None, cache=None):
+    P = params(game, compmat, target_vmat, seed, wear, seed_alt)
     f = lambda n: _num(P.get(n, 0.0))
     vec = lambda n, k=4: np.array((list(P.get(n, (0.0,) * 4)) + [0.0] * 4)[:k], np.float32)
-    cache = {}
+    cache = {} if cache is None else cache        # decoded textures, shared by both hands
 
     def tex(name):
         path = P.get(name)

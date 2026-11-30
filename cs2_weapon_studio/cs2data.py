@@ -5,6 +5,7 @@ LZ4/Zstd and the binary KeyValues3 reader. File layouts follow ValveResourceForm
 """
 
 import os
+import contextlib
 import struct
 
 import numpy as np
@@ -103,8 +104,23 @@ def lv_path_for(cs2_root):
     return cand if os.path.isfile(cand) else None
 
 
+_FORCED_PW = []
+
+
+@contextlib.contextmanager
+def force_perfect_world(value):
+    """Everything opened inside the block uses the Perfect World (or the normal) files, whatever the toggle says."""
+    _FORCED_PW.append(bool(value))
+    try:
+        yield
+    finally:
+        _FORCED_PW.pop()
+
+
 def perfect_world_on():
-    """The browser's Perfect World toggle."""
+    """The browser's Perfect World toggle, unless force_perfect_world() decides."""
+    if _FORCED_PW:
+        return _FORCED_PW[-1]
     try:
         import bpy
         return bool(getattr(bpy.context.window_manager, "cs2studio_perfect_world", False))

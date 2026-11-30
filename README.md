@@ -24,7 +24,7 @@ The workspace is saved with your .blend like any other tab. Delete the tab to re
 
 ## Skins
 
-The left rail lists the weapon categories, each weapon, the knives and the gloves. Cards show the game's inventory icons with the rarity colour. The bar above them filters by rarity, searches by name and sorts by name or rarity. A globe on a card means the finish has a Perfect World version.
+The left rail lists the weapon categories, each weapon, the knives and the gloves. Cards show the game's inventory icons with the rarity colour. Knives and gloves are *Rare Special*. The bar above them filters by rarity, searches by name and sorts by name or rarity. A globe on a card means the finish has a Perfect World version.
 
 Click a card to import that weapon with its finish at the 3D cursor. The **New Imports** box sets what the next import gets:
 
@@ -52,7 +52,9 @@ Sticker materials use the shader from the [CS2 Weapon Sticker Shader](https://gi
 
 The **Gloves** category lists all 94 glove finishes of the 8 glove types. Gloves import with both hands, their armature and the finish.
 
-Glove finishes are baked into textures instead of being built as nodes. CS2 does the same: it renders the glove shader into textures once and puts those on the model. The add-on runs a port of that shader on the CPU at up to 1024 × 1024 pixels. A change to wear or pattern bakes again after you stop editing, which takes about 10 seconds. Both hands share one set of textures, as in the game.
+Glove finishes are baked into textures instead of being built as nodes. CS2 does the same: it renders the glove shader into textures once and puts those on the model. The add-on runs a port of that shader on the CPU, and Blender doesn't respond while it bakes. Each hand has its own textures, because the pattern places the finish differently on the left and the right hand. Changing wear, pattern or resolution bakes both hands again after you stop editing.
+
+The resolution is 512, 1024 (the default) or 2048 pixels. In the Gloves category, **New Imports** has it in place of **Model**; the **Selected Weapon** box and the sidebar panel change it on imported gloves. Both hands take about 5 seconds at 512, 18 at 1024 and 80 at 2048, where Blender uses around 6 GB of memory.
 
 ## Inspect links
 
@@ -61,13 +63,13 @@ Paste a link into the **Inspect Link** box at the bottom of the left rail, or in
 * `steam://run/730//+csgo_econ_action_preview%20…`, copied from the game or the Steam inventory.
 * `csgo_econ_action_preview 00180920F405…`, from the game console.
 
-The link is decoded offline. The import builds the weapon, knife or gloves with the finish, wear, pattern, StatTrak count and name tag, then places every sticker in its slot with its custom position, rotation and scrape, and hangs the charm with its pattern. Stickers stacked on one slot each get their own tile. The **Stickers** and **Charm** buttons under the link choose whether those are added, and the dropdown picks the model as in **New Imports**.
+The link is decoded offline. The import builds the weapon, knife or gloves with the finish, wear, pattern, StatTrak count and name tag, then places every sticker in its slot with its custom position, rotation and scrape, and hangs the charm with its pattern. Stickers stacked on one slot each get their own tile. The **Stickers** and **Charm** buttons under the link choose whether those are added, and the dropdown picks the model as in **New Imports**. **Perfect World** imports the whole item in its Chinese version, and **Glove Resolution** (**Gloves** in the sidebar) sets the bake size of gloves.
 
 Older links of the form `…S76561…A…D…` only point to an item on Valve's servers and hold no item data, so they can't be imported.
 
 ## Perfect World
 
-Some finishes and stickers have a Perfect World version, made for the Chinese release of the game, where skulls and similar designs are replaced. The add-on reads these from `game/csgo_lv/pak01_dir.vpk` and uses their own materials, so the result matches the Chinese client. **Perfect World** in the **New Imports** box turns it on for new imports, skin cards and stickers. The globe button in the sticker bar is the same switch. Each imported weapon also has its own switch in the **Selected Weapon** box.
+Some finishes and stickers have a Perfect World version, made for the Chinese release of the game, where skulls and similar designs are replaced. The add-on reads these from `game/csgo_lv/pak01_dir.vpk` and uses their own materials, so the result matches the Chinese client. **Perfect World** in the **New Imports** box turns it on for items imported from the cards, for the previews and for stickers. The globe button in the sticker bar is the same switch. Inspect links use the button in their own box. Each imported weapon also has its own switch in the **Selected Weapon** box.
 
 ## Sidebar panel
 
@@ -76,7 +78,7 @@ Some finishes and stickers have a Perfect World version, made for the Chinese re
 ## Differences from the game
 
 * **Lighting** is Blender's. Materials feed a Principled BSDF, and holo and foil stickers depend on the lights and HDRI in your scene.
-* **Gloves** are baked at up to 1024 pixels, so they are less sharp up close than the game's textures.
+* **Gloves** are baked at 1024 pixels unless you change it. The game's glove materials ask for 2048.
 * **Charm physics** is a simple chain that swings with the weapon's motion. It doesn't collide with the weapon.
 
 ## Credits

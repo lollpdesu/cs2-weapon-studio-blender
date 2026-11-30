@@ -10,6 +10,8 @@ from . import browser as br
 from . import cs2data as cd
 from . import weapon_list as wl
 
+from .gloves import RESOLUTIONS as GLOVE_RES
+
 PANEL_CATEGORY = br.PANEL_CATEGORY
 
 
@@ -180,7 +182,9 @@ class CS2STUDIO_OT_import_link(Operator):
         try:
             _obj, msg, warn = inspect_import.import_item(context, item, stickers=st.link_stickers,
                                                          armature=st.link_armature, charms=st.link_charms,
-                                                         model=st.link_model)
+                                                         model=st.link_model,
+                                                         perfect_world=st.link_perfect_world,
+                                                         glove_res=int(st.link_glove_res))
         except inspect_import.ImportProblem as e:
             self.report({'WARNING'}, str(e))
             return {'CANCELLED'}
@@ -205,6 +209,10 @@ class CS2STUDIO_State(PropertyGroup):
     link_model: EnumProperty(name="Model", default='DEFAULT', items=[('DEFAULT', "Original", "The model the game uses for this finish (legacy finishes: the legacy model)"),
                  ('LEGACY', "Legacy", "Always the legacy (CS:GO) model"),
                  ('CS2', "CS2", "Always the CS2 model")])
+    link_perfect_world: BoolProperty(name="Perfect World", default=False,
+                                     description="Import the link's item in its Perfect World (China) version: the "
+                                                 "skin or gloves, the stickers and the charm")
+    link_glove_res: EnumProperty(name="Glove Resolution", default="1024", items=GLOVE_RES)
     link_charms: BoolProperty(name="Charm", default=True,
                               description="Also hang the link's charm (or sticker slab) on the weapon, with physics")
 
@@ -320,6 +328,17 @@ def _skin_seed_set(self, value):
         print("CS2 skin: seed change failed:", e)
 
 
+def _glove_res_get(self):
+    res = str(self.get("cs2_glove_res", 1024))
+    return next((i for i, r in enumerate(GLOVE_RES) if r[0] == res), 1)
+
+
+def _glove_res_set(self, value):
+    from . import gloves
+    self["cs2_glove_res"] = int(GLOVE_RES[value][0])
+    gloves.request_bake(self.name)
+
+
 def _pw_get(self):
     return bool(self.get("cs2_perfect_world", False))
 
@@ -429,6 +448,10 @@ class CS2STUDIO_PT_weapons(Panel):
         row.prop(st, "link_charms", toggle=True)
         row.prop(st, "link_armature", toggle=True, icon='ARMATURE_DATA', text="")
         col.prop(st, "link_model", text="")
+        col.prop(st, "link_perfect_world", toggle=True, icon='WORLD')
+        res = col.row(align=True)
+        res.label(text="Gloves")
+        res.prop(st, "link_glove_res", expand=True)
         sub = row.row(align=True)
         sub.enabled = bool(st.link.strip())
         sub.operator(CS2STUDIO_OT_import_link.bl_idname, text="Import", icon='IMPORT')
@@ -446,6 +469,7 @@ class CS2STUDIO_PT_weapons(Panel):
                      icon='UNLOCKED' if weapon.cs2studio_float_unlocked else 'LOCKED')
             if weapon.get("cs2_glove_seeded"):
                 col.prop(weapon, "cs2studio_seed")
+            col.row(align=True).prop(weapon, "cs2studio_glove_res", expand=True)
             return
         if weapon.get("cs2_skin_compmat"):
             row = col.row(align=True)
@@ -498,6 +522,8 @@ def register():
     bpy.types.Object.cs2studio_perfect_world = BoolProperty(
         name="Perfect World", get=_pw_get, set=_pw_set,
         description="Show this weapon's skin in its Perfect World (China) version (only skins that have one)")
+    bpy.types.Object.cs2studio_glove_res = EnumProperty(
+        name="Glove Resolution", items=GLOVE_RES, get=_glove_res_get, set=_glove_res_set)
     bpy.types.Object.cs2studio_seed = IntProperty(
         name="Pattern", min=0, max=1000, get=_skin_seed_get, set=_skin_seed_set,
         description="The skin's pattern seed (paint seed), 0-1000")
@@ -505,6 +531,7 @@ def register():
 
 def unregister():
     del bpy.types.Object.cs2studio_seed
+    del bpy.types.Object.cs2studio_glove_res
     del bpy.types.Object.cs2studio_perfect_world
     del bpy.types.Object.cs2studio_float_unlocked
     del bpy.types.Object.cs2studio_wear

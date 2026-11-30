@@ -40,7 +40,7 @@ def describe(item, data):
     return name
 
 
-def _import_gloves(context, item, data, t):
+def _import_gloves(context, item, data, t, glove_res):
     """Gloves of a link or of the browser: model, armature and the finish baked at the item's float."""
     from . import gloves
     pid = int(item["paintindex"] or 0)
@@ -51,7 +51,7 @@ def _import_gloves(context, item, data, t):
     if pid and gloves.glove_finish(game, data, pid) is None:
         raise ImportProblem("The finish of these gloves (paint kit %d) isn't in this CS2 install" % pid)
     obj = gloves.import_glove(context, game, data, item["defindex"], pid, float(item["paintwear"] or 0.1),
-                              name=title, seed=int(item.get("paintseed") or 0))
+                              name=title, seed=int(item.get("paintseed") or 0), size=int(glove_res))
     parts = [title + (" (Perfect World)" if obj.get("cs2_perfect_world") else ""),
              "wear %.4f" % float(obj.get("cs2_skin_wear", 0.0))]
     if obj.get("cs2_glove_seeded"):
@@ -59,14 +59,24 @@ def _import_gloves(context, item, data, t):
     return obj, ", ".join(parts) + " (%.1f s)" % (time.time() - t), False
 
 
-def import_item(context, item, stickers=True, armature=False, charms=True, model='DEFAULT'):
+def import_item(context, item, stickers=True, armature=False, charms=True, model='DEFAULT', perfect_world=None,
+                glove_res=1024):
+    """Import an item (see _import_item). perfect_world: True / False for the whole item (skin, stickers, charm),
+    None: the browser's toggle. glove_res: the bake resolution of gloves."""
+    if perfect_world is None:
+        perfect_world = cd.perfect_world_on()
+    with cd.force_perfect_world(perfect_world):
+        return _import_item(context, item, stickers, armature, charms, model, glove_res)
+
+
+def _import_item(context, item, stickers, armature, charms, model, glove_res):
     """Create everything a decoded console link describes. Returns (weapon object, message, warning?).
     model: 'DEFAULT' (the model the game uses for the finish), 'LEGACY' or 'CS2' (forced; knives have one)."""
     from . import importer, skin
     t = time.time()
     data = _index(context)
     if str(item["defindex"]) in (data.get("gloves") or {}):
-        return _import_gloves(context, item, data, t)
+        return _import_gloves(context, item, data, t, glove_res)
     classname = (data.get("weapons") or {}).get(str(item["defindex"]))
     key = wl.key_for_classname(classname)
     if key is None:

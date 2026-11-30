@@ -143,19 +143,26 @@ def hemi_decode(r, g):
     return normalize(np.stack([x, y, (1.0 - np.abs(x)) - np.abs(y)], -1))
 
 
-def ddx(a):
-    """dFdx / dFdy over the composited texels (forward differences)."""
+def _diff(a, axis):
+    """dFdx / dFdy over the composited texels (forward differences), always over 1/1024 of the sheet so the worn
+    edges look the same at every bake resolution."""
+    n = a.shape[axis]
+    k = max(1, n // 1024)
+    a = np.moveaxis(a, axis, 0)
     d = np.zeros_like(a)
-    d[:, :-1] = a[:, 1:] - a[:, :-1]
-    d[:, -1] = d[:, -2]
-    return d
+    d[:-k] = a[k:] - a[:-k]
+    d[-k:] = d[-k - 1]
+    if n < 1024:
+        d *= n / 1024.0
+    return np.moveaxis(d, 0, axis)
+
+
+def ddx(a):
+    return _diff(a, 1)
 
 
 def ddy(a):
-    d = np.zeros_like(a)
-    d[:-1] = a[1:] - a[:-1]
-    d[-1] = d[-2]
-    return d
+    return _diff(a, 0)
 
 
 def _resaturate(base, direction_src, lum_of, amount):
@@ -175,13 +182,13 @@ def _resaturate(base, direction_src, lum_of, amount):
 
 # ---------------------------------------------------------------------- the pass
 
-def composite(game, vmat, wear=0.1, size=None, overrides=None):
+def composite(game, vmat, wear=0.1, size=None, overrides=None, cache=None):
     """All outputs of the glove pass for one finish. Returns a dict of arrays (top row first)."""
     P, mat = params(game, vmat, wear, overrides)
     f = lambda n: float(P.get(n, (0.0,) * 4)[0])
     vec = lambda n, k=4: np.array(P.get(n, (0.0,) * 4)[:k], np.float32)
     T = {k: v for k, v in mat.items() if isinstance(v, str) and k.startswith("g_t")}
-    cache = {}
+    cache = {} if cache is None else cache
     mask_tex = _load(game, T["g_tLayerMask"], cache)
     H = W = int(size or mask_tex.shape[0])
     u = ((np.arange(W, dtype=np.float32) + 0.5) / W)[None, :].repeat(H, 0)

@@ -25,6 +25,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, Po
 from bpy.types import Operator, Panel, PropertyGroup
 
 from . import browser as br
+from .gloves import RESOLUTIONS as GLOVE_RES
 from . import cs2data as cd
 from . import weapon_list as wl
 
@@ -140,8 +141,10 @@ def _catalog(context):
     classes = sorted(((info[2].lower(), k) for k, info in wl.WEAPONS.items()), key=lambda c: -len(c[0]))
     skins = []
     for k, info in wl.WEAPONS.items():
+        # knives are the gold Rare Special tier, with or without a finish (not the default CT / T knives)
+        r = "unusual" if wl.is_knife(k) and k not in ("knife", "knife_t") else ""
         skins.append({"key": k, "pid": 0, "name": "Vanilla", "weapon": info[0], "cat": info[3],
-                      "icon": BASE_ICON % info[2], "rarity": "", "rank": 0})
+                      "icon": BASE_ICON % info[2], "rarity": r, "rank": RARITY_ORDER.get(r, 0)})
     for path, _d in game.vpk.glob(ICON_DIR + "*_light_png.vtex_c"):
         base = path[len(ICON_DIR):-len("_light_png.vtex_c")].lower()
         for cls_name, k in classes:
@@ -152,7 +155,7 @@ def _catalog(context):
                 continue
             info = wl.WEAPONS[k]
             kit_name = base[len(cls_name) + 1:]
-            r = rarity.get(str(pid), "")
+            r = "unusual" if wl.is_knife(k) else rarity.get(str(pid), "")
             skins.append({"key": k, "pid": pid, "name": _finish_label(names.get(str(pid), kit_name), kit_name),
                           "weapon": info[0], "cat": info[3], "icon": path, "rarity": r,
                           "rank": RARITY_ORDER.get(r, 0)})
@@ -369,6 +372,7 @@ class CS2STUDIO_BrowserUI(PropertyGroup):
     kills: IntProperty(name="Kills", default=0, min=0, max=999999)
     nametag: BoolProperty(name="Name Tag", default=False)
     nametag_text: StringProperty(name="Name", maxlen=20)
+    glove_res: EnumProperty(name="Glove Resolution", default="1024", items=GLOVE_RES)
     armature: BoolProperty(name="Armature", default=False, description="Also import the weapon's armature")
     model: EnumProperty(name="Model", default='DEFAULT', items=[('DEFAULT', "Original", "The model the game uses for this finish (legacy finishes: the legacy model)"),
                  ('LEGACY', "Legacy", "Always the legacy (CS:GO) model"),
@@ -687,7 +691,8 @@ class CS2STUDIO_OT_browser_skin(Operator):
         try:
             with context.temp_override(**_view3d_override(context)):
                 _obj, msg, warn = inspect_import.import_item(bpy.context, item, stickers=False, armature=ui.armature,
-                                                             charms=False, model=ui.model)
+                                                             charms=False, model=ui.model,
+                                                             glove_res=int(ui.glove_res))
         except inspect_import.ImportProblem as e:
             self.report({'WARNING'}, str(e))
             return {'CANCELLED'}
@@ -1028,8 +1033,10 @@ class CS2STUDIO_PT_skins_bar(_BrowserPanel, Panel):
         sub2.prop(ui, "nametag_text", text="")
         row.prop(ui, "armature", text="", toggle=True, icon='OUTLINER_OB_ARMATURE')
         row = box.row(align=True)
-        row.label(text="Model")
-        row.prop(ui, "model", expand=True)
+        # gloves have one model each: the row offers their bake resolution instead
+        glove = ui.category == 'GLOVES' or ui.weapon.startswith("glove:")
+        row.label(text="Resolution" if glove else "Model")
+        row.prop(ui, "glove_res" if glove else "model", expand=True)
         row.separator()
         row.prop(context.window_manager, "cs2studio_perfect_world", toggle=True, icon='WORLD')
         _wear_row(box, ui, "wear", ui.wear, CS2STUDIO_OT_browser_wear.bl_idname, ui, "seed")
@@ -1052,6 +1059,10 @@ class CS2STUDIO_PT_skins_bar(_BrowserPanel, Panel):
             sub = row.row(align=True)
             sub.enabled = weapon.cs2studio_perfect_world or weapon_has_pw(context, weapon)
             sub.prop(weapon, "cs2studio_perfect_world", toggle=True, icon='WORLD')
+        if glove:
+            sub = row.row(align=True)
+            sub.ui_units_x = 4
+            sub.prop(weapon, "cs2studio_glove_res", text="")
         if st is not None:
             row.prop(st, "kills", text="StatTrak™")
         if tag is not None:
@@ -1109,6 +1120,10 @@ class CS2STUDIO_PT_skins_rail(_BrowserPanel, Panel):
         row.prop(st, "link_stickers", toggle=True)
         row.prop(st, "link_charms", toggle=True)
         box.prop(st, "link_model", text="")
+        box.prop(st, "link_perfect_world", toggle=True, icon='WORLD')
+        col = box.column(align=True)
+        col.label(text="Glove Resolution")
+        col.row(align=True).prop(st, "link_glove_res", expand=True)
         row = box.row()
         row.enabled = bool(st.link.strip())
         row.operator("cs2studio.import_link", text="Import", icon='IMPORT')

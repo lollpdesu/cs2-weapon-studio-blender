@@ -109,6 +109,10 @@ def material_params(game, path):
                 out[item["m_name"]] = v
     out["__attrs__"] = {a.get("m_name"): _path(a.get("m_value")) for a in kv.get("m_stringAttributes") or []
                         if isinstance(a, dict)}
+    # the gloves' "left" / "seed_offset" are numbers
+    for a in kv.get("m_intAttributes") or []:
+        if isinstance(a, dict) and a.get("m_name"):
+            out["__attrs__"].setdefault(a["m_name"], a.get("m_nValue"))
     out["__path__"] = _path(path)
     return out
 
@@ -247,11 +251,12 @@ class Evaluation:
 
 
 class Evaluator:
-    def __init__(self, game, compmat, target_vmat, seed=0, wear=0.0):
+    def __init__(self, game, compmat, target_vmat, seed=0, wear=0.0, seed_alt=None):
         self.game = game
         self.cm = compmat
         self.target = material_params(game, target_vmat) or {"__attrs__": {}}
         self.seed = int(seed)
+        self.seed_alt = int(seed) + 1 if seed_alt is None else int(seed_alt)    # as the game does
         self.wear = float(wear)
         self.values = {}                      # alias -> {name: value}
         self.loose = {}                       # alias -> {name: LooseVar}
@@ -265,6 +270,7 @@ class Evaluator:
             vals = {n: v.param() for n, v in c.vars.items()}
             if c.alias == "econ_instance":
                 vals["g_nRandomSeed"] = self.seed
+                vals["g_nRandomSeedAlt"] = self.seed_alt        # the right hand of gloves
                 vals["g_flWearAmount"] = self.wear
             # a container naming a material (gloves' "paint") stands for that material's values
             res = c.vars.get("m_strResourceMaterial")
@@ -283,7 +289,7 @@ class Evaluator:
             return dict(self.target)
         if s == "CONTAINER_SOURCE_TYPE_MATERIAL_FROM_TARGET_ATTR":
             p = self.target["__attrs__"].get(c.attr)
-            return (material_params(self.game, p) if p else None) or {}
+            return (material_params(self.game, p) if isinstance(p, str) and p else None) or {}
         if s == "CONTAINER_SOURCE_TYPE_SPECIFIC_MATERIAL":
             return (material_params(self.game, c.material) if c.material else None) or {}
         return {}
@@ -381,9 +387,9 @@ class Evaluator:
                 ev.rolled["%s.%s" % (alias, name)] = lv.param()
 
 
-def evaluate(game, compmat_path, target_vmat, seed=0, wear=0.0):
+def evaluate(game, compmat_path, target_vmat, seed=0, wear=0.0, seed_alt=None):
     cm = CompositeMaterial.load(game, compmat_path)
-    return Evaluator(game, cm, target_vmat, seed, wear).run()
+    return Evaluator(game, cm, target_vmat, seed, wear, seed_alt).run()
 
 
 # ====================================================================== texture coordinate transforms

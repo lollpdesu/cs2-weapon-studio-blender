@@ -88,7 +88,7 @@ def set_pattern(context, arm, pattern):
     from . import browser as br
     from . import cs2data as cd
     arm["cs2_charm_pattern"] = int(pattern)
-    game = cd.Game.open(br.cs2_root(context))
+    game = cd.Game.open(br.cs2_root(context), perfect_world=arm.get("cs2_perfect_world"))
     for ch in arm.children:
         if ch.type != 'MESH':
             continue
@@ -150,6 +150,7 @@ def import_charm(context, game, weapon, charm, offset=None, pattern=0, sticker=N
     arm.matrix_basis = Matrix.Translation(point)
 
     arm["cs2_charm"] = model_path
+    arm["cs2_perfect_world"] = bool(getattr(game, "perfect_world", False))
     arm["cs2_charm_name"] = name
     arm["cs2_charm_pattern"] = int(pattern)
     obj["cs2_charm_mesh"] = 1
