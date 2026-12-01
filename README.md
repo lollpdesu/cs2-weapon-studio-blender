@@ -40,7 +40,7 @@ Click a card to import that weapon with its finish at the 3D cursor. The **New I
 
 The **Selected Weapon** box shows the selected item and changes it after the import: wear, pattern and its Perfect World switch, which is greyed out when the finish has no Perfect World version. **StatTrak** and **Name Tag** put the part on the weapon or take it off, with the kill count and the text next to them. Wear stays inside the skin's float range from the game files. The lock button lifts that limit.
 
-The kill count, wear and pattern of a weapon and the pattern of a charm can be keyframed: hover over the field and press I. Gloves can't, because their finish is baked.
+The kill count, wear and pattern of a weapon and the pattern of a charm can be keyframed: hover over the field and press I. The keyframes are stored on the weapon. Gloves can't, because their finish is baked.
 
 With **Replace** on, clicking a card of the selected weapon's type puts that finish on the selected weapon. It keeps its place, animation, wear, pattern, stickers, charm, StatTrak and name tag. If the finish uses the other model (CS2 or legacy), the model is swapped and everything attached to it moves to the matching place. Cards of other types import as usual.
 
@@ -52,7 +52,7 @@ The right side switches between **Stickers** and **Charms**. Stickers can be fil
 
 The tiles at the top are the selected weapon's sticker slots, 4 to 6 depending on the weapon, plus one for the charm. Click a tile, then a sticker card. A sticker on an occupied tile replaces the old one and keeps its position, rotation and scrape. **Scrape** sets the wear of the sticker on the active tile, and the bin removes it. Slot positions come from the weapon model in your game files and match the game's slots for the CS2 and legacy models.
 
-Charms hang from the weapon's charm attachment. With the Charm tile active, the bar shows the charm's **Pattern**, which changes its look the way the game's pattern does, and **Physics**, which lets it swing when the weapon is animated. Sticker slabs are charms too: hang one, then click a sticker card with the Charm tile active to put that sticker in the slab.
+Charms hang from the weapon's charm attachment. With the Charm tile active, the bar shows the charm's **Pattern**, which changes its look the way the game's pattern does, and **Physics**, which lets it swing when the weapon is animated. On charms with liquid inside, **Slosh** sets how strongly the liquid moves with it. Sticker slabs are charms too: hang one, then click a sticker card with the Charm tile active to put that sticker in the slab.
 
 Sticker materials use the shader from the [CS2 Weapon Sticker Shader](https://github.com/lollpdesu/cs2-weapon-sticker-blender) add-on; its README describes the node inputs. A sticker's material only holds the nodes that sticker uses, 130 to 243 of the shader's 318, so inputs for other effects are missing. In this add-on the weapon's normal map shows through the stickers at full strength (**Normal Strength** 1.0).
 
@@ -89,6 +89,7 @@ Some finishes and stickers have a Perfect World version, made for the Chinese re
 * **Gloves** are baked at 1024 pixels unless you change it. The game's glove materials ask for 2048.
 * The **Zeus x27** charge meter always shows 100%.
 * The R8's **speedloader** and the loose **shells** of the Nova and the XM1014 are left out. The game only uses them in the reload animations.
+* The **Butane Buddy** shows what is behind its glass, where the game shows a reflection map, and its bubbles have more contrast. EEVEE needs **Raytracing** for the view through the glass.
 * **Charm physics** is a simple chain that swings with the weapon's motion. It doesn't collide with the weapon.
 
 ## Credits

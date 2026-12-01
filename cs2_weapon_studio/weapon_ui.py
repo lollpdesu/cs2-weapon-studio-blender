@@ -427,6 +427,56 @@ def _kills_set(self, value):
         _show_kills(self.id_data, int(value))
 
 
+def _gun_kills_get(self):
+    mod = _module(self, 'STATTRAK')
+    return mod.kills if mod is not None else int(self.get("cs2_kills", 0))
+
+
+def _gun_kills_set(self, value):
+    if not anim.postponed(self, "gun kills", "cs2studio_kills", int(value)):
+        _show_gun_kills(self, int(value))
+
+
+@anim.handles("gun kills")
+def _show_gun_kills(obj, value):
+    mod = _module(obj, 'STATTRAK')
+    if mod is not None and mod.kills != value:
+        mod["kills"] = value
+        _show_kills(mod.id_data, value)
+
+
+def _gun_charm_get(self):
+    charm = next(iter(_charms(self)), None)
+    return int(charm.get("cs2_charm_pattern", 0)) if charm is not None else 0
+
+
+def _gun_charm_set(self, value):
+    if not anim.postponed(self, "gun charm", "cs2studio_charm_pattern", int(value)):
+        _show_gun_charm(self, int(value))
+
+
+@anim.handles("gun charm")
+def _show_gun_charm(obj, value):
+    from . import charms
+    charm = next(iter(_charms(obj)), None)
+    if charm is not None and int(charm.get("cs2_charm_pattern", -1)) != value:
+        charms.set_pattern(bpy.context, charm, value)
+
+
+def kills_field(weapon, mod):
+    """(owner, property) of the kill count's field. Its keyframes belong to the gun, where the timeline shows them;
+    1.2.0 put them on the StatTrak module."""
+    old = mod.id_data
+    return (mod, "kills") if anim.animated(old, "cs2studio_module.kills") else (weapon, "cs2studio_kills")
+
+
+def charm_field(weapon, charm):
+    """(owner, property) of the charm pattern's field: on the gun for its first charm, see kills_field."""
+    if charm == next(iter(_charms(weapon)), None) and not anim.animated(charm, "cs2studio_charm.pattern"):
+        return weapon, "cs2studio_charm_pattern"
+    return charm.cs2studio_charm, "pattern"
+
+
 @anim.handles("kills")
 def _show_kills(obj, value):
     from . import materials as mats
@@ -556,7 +606,10 @@ def module_fields(row, weapon, ui):
         btn.operator(CS2STUDIO_OT_toggle_module.bl_idname, text=MODULES[kind], depress=mod is not None).kind = kind
         field = sub.row(align=True)
         field.enabled = mod is not None
-        field.prop(mod or ui, prop if mod is not None else fallback, text="")
+        owner, name = (mod, prop) if mod is not None else (ui, fallback)
+        if mod is not None and kind == 'STATTRAK':
+            owner, name = kills_field(weapon, mod)
+        field.prop(owner, name, text="")
 
 
 class CS2STUDIO_PT_weapons(Panel):
@@ -632,11 +685,14 @@ class CS2STUDIO_PT_weapons(Panel):
             row = col.row(align=True)
             row.label(text=arm.get("cs2_charm_name", arm.name), icon='LINKED')
             row.prop(arm.cs2studio_charm, "physics", toggle=True)
-            col.prop(arm.cs2studio_charm, "pattern")
+            owner, name = charm_field(weapon, arm)
+            col.prop(owner, name, text="Pattern")
             if arm.cs2studio_charm.physics:
                 row = col.row(align=True)
                 row.prop(arm.cs2studio_charm, "damping", slider=True)
                 row.prop(arm.cs2studio_charm, "gravity")
+                if arm.get("cs2_liquid_center"):
+                    col.prop(arm.cs2studio_charm, "slosh", slider=True)
 
 
 # ====================================================================== register
@@ -663,6 +719,13 @@ def register():
     bpy.types.Object.cs2studio_float_unlocked = BoolProperty(
         name="Unlock Float Cap", default=False, update=_float_lock_update,
         description="Allow any wear from 0 to 1, also outside the skin's float cap")
+    bpy.types.Object.cs2studio_kills = IntProperty(
+        name="StatTrak Kills", min=0, max=999999, get=_gun_kills_get, set=_gun_kills_set,
+        description="The number shown on the StatTrak display")
+    bpy.types.Object.cs2studio_charm_pattern = IntProperty(
+        name="Charm Pattern", min=0, max=100000, get=_gun_charm_get, set=_gun_charm_set,
+        description="The charm's pattern (0-100000). On many charms it changes the colours, on some the glitter, "
+                    "print or liquid")
     # gloves bake these: no keyframes
     bpy.types.Object.cs2studio_glove_wear = FloatProperty(
         name="Wear", min=0.0, max=1.0, precision=4, step=1, get=_skin_wear_get, set=_skin_wear_set, options=set(),
@@ -686,6 +749,8 @@ def register():
 def unregister():
     del bpy.types.Object.cs2studio_seed
     del bpy.types.Object.cs2studio_glove_seed
+    del bpy.types.Object.cs2studio_charm_pattern
+    del bpy.types.Object.cs2studio_kills
     del bpy.types.Object.cs2studio_glove_wear
     del bpy.types.Object.cs2studio_glove_res
     del bpy.types.Object.cs2studio_scrape

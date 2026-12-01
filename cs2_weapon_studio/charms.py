@@ -16,10 +16,13 @@ The sticker slab (kc_sticker_display_case) is a charm whose material has the wea
 wrapped sticker goes into sticker slot 0 on its second UV map, centred and covering all of it.
 """
 
+import math
+
 import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 from . import anim
 from . import charm_mats
@@ -110,6 +113,56 @@ def charm_point(model, legacy, offset=None):
     return Vector(importer.to_blender(att[:3, 3]).tolist())
 
 
+SNAP_DEFAULT, SNAP_CUSTOM = 0.012, 0.004      # the furthest a mount is moved in: at the game's point, at a link's own
+
+
+def _mount(m):
+    """(how far the mount reaches behind the charm's origin, its radius), from the part that hangs on joint1."""
+    names = m.get("bone_names") or []
+    if "joint1" in names and m.get("bone_idx") is not None:
+        on = (m["bone_w"] * (m["bone_idx"] == names.index("joint1"))).sum(1) > 0.5
+        if on.any():
+            p = importer.to_blender(m["positions"][on])
+            return float(-p[:, 0].min()), float(np.abs(p[:, 1:]).max())
+    return 0.0008, 0.003
+
+
+def _gap(weapon, point, back, radius, most):
+    """How far the mount floats in front of the gun (metres), or 0. Some of the game's hang points lie off the surface,
+    the Desert Eagle's by 5.5 mm. Measured straight in (charms hang on the gun's +X side) over the mount's disc: its
+    middle touches, and no part of it sinks in by more than a millimetre."""
+    me = weapon.data
+    bvh = BVHTree.FromPolygons([v.co for v in me.vertices], [tuple(p.vertices) for p in me.polygons])
+    far = []
+    for i in range(-2, 3):
+        for j in range(-2, 3):
+            if i * i + j * j <= 4:
+                hit = bvh.ray_cast(point + Vector((0.02, i * radius / 2, j * radius / 2)), Vector((-1.0, 0.0, 0.0)), 0.05)[0]
+                far.append(point.x - hit.x if hit is not None else 1.0)
+    far.sort()
+    gap = min(far[len(far) // 2], far[0] + 0.001) - back
+    return gap if 0.0003 < gap <= most else 0.0
+
+
+def settle(weapon, arm, back, radius, most=SNAP_DEFAULT):
+    """Put the charm's mount on the gun's surface."""
+    point = arm.location.copy()
+    arm.location.x -= _gap(weapon, point, back, radius, most)
+    arm["cs2_charm_mount"] = (back, radius, most)
+    arm["cs2_charm_point"], arm["cs2_charm_at"] = tuple(point), tuple(arm.location)
+
+
+def resettle(weapon, arm, shift):
+    """The gun's mesh was swapped and its hang point moved by `shift`: the charm follows, onto the new surface. One
+    that was moved by hand only follows."""
+    mount, at = arm.get("cs2_charm_mount"), arm.get("cs2_charm_at")
+    if mount is None or at is None or (arm.location - Vector(at)).length > 1e-5:
+        arm.location += shift
+        return
+    arm.location = Vector(arm["cs2_charm_point"]) + shift
+    settle(weapon, arm, *mount)
+
+
 def takes_charm(weapon):
     """Guns hang charms, knives and gloves don't."""
     from . import weapon_slots
@@ -160,6 +213,9 @@ def import_charm(context, game, weapon, charm, offset=None, pattern=0, sticker=N
         arm.parent = weapon
         arm.matrix_parent_inverse = Matrix.Identity(4)
     arm.matrix_basis = Matrix.Translation(point)
+    if weapon is not None:
+        custom = offset is not None and any(abs(v) > 1e-6 for v in offset)
+        settle(weapon, arm, *_mount(m), SNAP_CUSTOM if custom else SNAP_DEFAULT)
 
     arm["cs2_charm"] = model_path
     arm["cs2_perfect_world"] = bool(getattr(game, "perfect_world", False))
@@ -217,6 +273,8 @@ def _slab_sticker(context, obj, sticker):
 # points on rods of their rest length, pulled by gravity. joint2 and joint3 turn to follow the rods.
 
 SUBSTEPS = 6
+SLOSH_RATE, SLOSH_DAMPING, SLOSH_GAIN = 1.8, 0.12, 1.4       # swings per second, share of the critical damping, push
+SLOSH_MOST = 0.45             # the surface breaks up beyond this
 ITERATIONS = 4
 _STATE = {}          # armature name -> dict(frame, points, previous points, per-frame cache)
 
@@ -401,18 +459,26 @@ def _slosh(arm, st, frame, fps, gravity):
                                             or s.material.get("cs2_expr_g_vTestGravityDir") is not None)]
     if not mats_:
         return
-    raw = _felt_up(st, frame, fps, gravity)
-    # liquid lags behind the motion: ease the felt up over frames (kept per frame, so scrubbing back works)
-    ups = st.setdefault("up", {})
-    prev = ups.get(frame - 1)
-    up = raw if prev is None else prev.lerp(raw, 0.35)
-    if up.z < 0.25:                         # never tip the liquid over the horizon from one jolt
-        up.z = 0.25
-    up = up.normalized()
-    ups[frame] = up
+    # the liquid is a pendulum of its own: pushed by the motion it swings past and back, and calms down slowly
+    push = _felt_up(st, frame, fps, gravity)
+    gain = SLOSH_GAIN * arm.cs2studio_charm.slosh
+    target = Vector((push.x * gain, push.y * gain, push.z))
+    states = st.setdefault("up", {})
+    up, speed = states.get(frame - 1) or (target, Vector())
+    w, dt = 2.0 * math.pi * SLOSH_RATE, 1.0 / (fps * SUBSTEPS)
+    for _ in range(SUBSTEPS):
+        speed = speed + ((target - up) * (w * w) - speed * (2.0 * SLOSH_DAMPING * w)) * dt
+        up = up + speed * dt
+    states[frame] = (up, speed)
+    lean = Vector((up.x, up.y, max(up.z, 0.0)))
+    side = min(math.hypot(lean.x, lean.y) / max(lean.length, 1e-6), 0.77)         # 50 degrees at most from one jolt
+    flat = Vector((lean.x, lean.y, 0.0)).normalized() * side
+    lean = Vector((flat.x, flat.y, math.sqrt(1.0 - side * side)))
+    swing = min(math.hypot(Vector((up.x, up.y)).length, Vector((speed.x, speed.y)).length / w), SLOSH_MOST)
+    stirred = (swing, 0.0, math.sqrt(1.0 - swing * swing))
     seed01 = pattern_seed(arm.get("cs2_charm_pattern", 0))
     for m in mats_:
-        charm_mats.set_slosh(m, up, seed01)
+        charm_mats.set_slosh(m, lean, seed01, stirred)
 
 
 def reset_all():
@@ -465,6 +531,8 @@ class CS2STUDIO_CharmProps(bpy.types.PropertyGroup):
                                      description="How quickly the swing calms down")
     gravity: bpy.props.FloatProperty(name="Gravity", default=1.0, min=0.0, max=5.0,
                                      description="Strength of gravity on the charm")
+    slosh: bpy.props.FloatProperty(name="Slosh", default=1.0, min=0.0, max=3.0,
+                                   description="How strongly the liquid moves when the charm swings")
 
 
 def register():

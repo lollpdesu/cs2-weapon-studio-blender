@@ -12,6 +12,7 @@ from bpy.app.handlers import persistent
 _TODO = {}                    # (object name, kind) -> value
 _FRAME = {"changing": False}
 _APPLY = {}                   # kind -> function(object, value)
+_BUSY = threading.Lock()      # a render changes frames in its own thread while the interface goes on
 
 
 def handles(kind):
@@ -58,16 +59,26 @@ def postponed(obj, kind, path, value):
     return True
 
 
-def _flush():
-    while _TODO:
-        (name, kind), value = _TODO.popitem()
-        obj = bpy.data.objects.get((name, None))
-        if obj is None:
-            continue
-        try:
-            _APPLY[kind](obj, value)
-        except Exception as e:      # never break playback
-            print("CS2 Studio: keyframed %s of %s:" % (kind, name), e)
+def _flush(wait=0.0):
+    """Show the remembered values. wait: seconds to wait for another thread that is at it; a frame that is about to be
+    rendered needs all of them."""
+    if not _BUSY.acquire(timeout=wait) if wait else not _BUSY.acquire(blocking=False):
+        return None
+    try:
+        while _TODO:
+            try:
+                (name, kind), value = _TODO.popitem()
+            except KeyError:
+                break
+            obj = bpy.data.objects.get((name, None))
+            if obj is None:
+                continue
+            try:
+                _APPLY[kind](obj, value)
+            except Exception as e:      # never break playback
+                print("CS2 Studio: keyframed %s of %s:" % (kind, name), e)
+    finally:
+        _BUSY.release()
     return None
 
 
@@ -79,7 +90,7 @@ def _before_frame(_scene=None, _depsgraph=None):
 @persistent
 def _after_frame(_scene=None, _depsgraph=None):
     _FRAME["changing"] = False
-    _flush()
+    _flush(wait=2.0)
 
 
 @persistent

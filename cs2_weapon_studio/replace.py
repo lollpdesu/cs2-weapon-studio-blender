@@ -126,7 +126,7 @@ def _change_model(context, game, weapon, key, legacy, painted, wg):
     a, b = (importer._attachment(model, "keychain", x)[1] for x in (was, legacy))
     for charm in sb.weapon_charms(weapon):
         if a is not None and b is not None:
-            charm.location += Vector((importer.to_blender(b[:3, 3]) - importer.to_blender(a[:3, 3])).tolist())
+            charms.resettle(weapon, charm, Vector((importer.to_blender(b[:3, 3]) - importer.to_blender(a[:3, 3])).tolist()))
         charms._STATE.pop(charm.name, None)
     if wg is not None:
         _move_stickers(context, wg, key, was, legacy)

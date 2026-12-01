@@ -15,7 +15,10 @@ csgo_simple_liquid draws a liquid level inside the glass without any liquid geom
 above the liquid centre (g_flLiquidCenterOffset on the charm's bone) is compared with a level that depends on
 how the charm is tilted (g_vLiquidLevel{Upwards,Sidewards,Downwards}MinMidMax mixed by the bone's up axis
 against world up). Front, back (seen from above) and water line are combined into the liquid amount, which
-tints the glass with g_vLiquidColor (hue shifted). Bubbles and the animated wobble are left out.
+tints the glass with g_vLiquidColor (hue shifted). Glass (F_OPAQUE_REFRACT) shows the environment through one
+refraction, tinted once, as light of its own and as the diffuse colour. Here the front is a tinted refraction and
+the back lets the ray through, so what is behind the charm shows as well. Bubbles are four layers of cells in screen
+space that rise against the liquid's gravity; they bend the refraction and grow with the agitation.
 """
 
 import math
@@ -35,8 +38,8 @@ from . import vfx_expr
 UV0 = "TEXCOORD_0"
 COLOR_GROUP = "CS2 Charm Color"
 COLOR_VERSION = 1
-LIQUID_GROUP = "CS2 Charm Liquid"
-LIQUID_VERSION = 3
+LIQUID_GROUP = "CS2 Charm Glass 2"          # ("CS2 Charm Liquid" belongs to the charms of older versions)
+LIQUID_VERSION = 1
 COLOR_NODE = "Charm Color"
 LIQUID_NODE = "Charm Liquid"
 INCH = 0.0254
@@ -164,13 +167,22 @@ _RIPPLES = (  # (direction, time rate, strength) of the finer ripples multiplied
     ((-23.74211, -13.642074), 0.104, 0.10), ((31.74211, -20.642075), -0.104, 0.08))
 
 
-def _wobble(F, W, U, tilt, nz, fres, a5, I):
-    """The liquid surface's wobble (inches), as csgo_simple_liquid computes it: a sum of exp(sin) waves over
-    the surface plane, times finer ripples, growing with the agitation. The game measures the plane in view
-    space; here two world directions across `U` are used. Returns the level offset incl. the agitation sag."""
-    e1 = F.normalize(F._vmath('CROSS_PRODUCT', U, (1.0, 0.0, 0.0)))
-    e2 = F._vmath('CROSS_PRODUCT', U, e1)
-    px, py = F.div(F.dot(W, e1), INCH), F.div(F.dot(W, e2), INCH)
+def _screen_plane(g, F, W, U):
+    """(x, y): the offset from the liquid's centre in inches as seen on the screen, y along the liquid's gravity."""
+    def view(v):
+        n = g.nodes.new("ShaderNodeVectorTransform")
+        n.vector_type, n.convert_from, n.convert_to = 'VECTOR', 'WORLD', 'CAMERA'
+        F.feed(n.inputs["Vector"], v)
+        return F.sep(F.wrap(n.outputs["Vector"], 'v'))
+    ox, oy, _oz = view(F.div(W, INCH))
+    gx, gy, _gz = view(F.mul(U, -1.0))
+    a, b, _c = F.sep(F.normalize(F.vec3(gx, gy, 0.0)))
+    return F.sub(F.mul(ox, b), F.mul(oy, a)), F.add(F.mul(ox, a), F.mul(oy, b))
+
+
+def _wobble(F, px, py, tilt, nz, fres, a5, I):
+    """The liquid surface's wobble (inches), as csgo_simple_liquid computes it: a sum of exp(sin) waves over the screen
+    plane, times finer ripples, growing with the agitation. Returns the level offset incl. the agitation sag."""
     T = F.mul(F.mul(I("Time"), 3.0), F.floor(F.mul(I("Wobble Speed"), 200.0)))
     upright = F.mix(0.5, 1.0, F.abs(tilt))
     L = F.mul(F.mul(I("Wobble Wavelength"), upright), F.mix(0.2, 0.6, a5))
@@ -186,6 +198,42 @@ def _wobble(F, W, U, tilt, nz, fres, a5, I):
         total = F.mul(total, F._math('EXPONENT', F.mul(F.mul(F.sin(phase(k, rate)), side), strength)))
     amp = F.mul(F.mul(F.mul(F.mul(I("Wobble Scale"), F.mul(a5, a5)), upright), 15.0), F.sub(1.5, fres))
     return F.sub(F.mul(total, amp), F.mul(a5, 0.25))
+
+
+BUBBLE_CONTRAST = 4.0
+_BUBBLES = (  # (offset, sign and share of the two wave terms, cell scale, drift, rate, frequency) of the four layers
+    ((0.2, 0.356), (-1.0, 1.0), 0.6, 0.1, 0.25, 1.74), ((-0.2, -0.56), (1.0, -1.0), 0.55, -0.1, 0.3, 2.74),
+    ((0.35, 0.6), (-0.5, -0.5), 0.5, 0.13, 0.35, 4.74), ((-0.42, -0.76), (0.5, 0.5), 0.45, -0.14, 0.4, 5.34))
+
+
+def _bubbles(F, px, py, I, depth, wobble):
+    """The liquid's bubbles, as csgo_simple_liquid draws them. Returns (colour, amount, bend x, bend y): the colour and
+    the lens offset are sums over the layers, the amount is the bubbles' cover."""
+    rx, ry, _rz = F.sep(I("Normal Raw", 'v'))
+    x = F.add(F.mul(px, I("Bubble Space")), F.mul(F.sub(rx, 0.5), 0.25))
+    y = F.add(F.mul(py, I("Bubble Space")), F.mul(F.sub(ry, 0.5), 0.25))
+    stir = F.add(F.pow(F.sat(I("Agitation")), 9.0), 0.25)
+    size = F.div(F.mul(F.mul(I("Bubble Scale"), F.mix(I("Bubbles Minimum"), I("Bubbles Maximum"), stir)), 1.5),
+                 F.add(F.mul(F.abs(depth), I("Bubble Depth Falloff")), 1.0))
+    y = F.add(y, F.mul(F.mul(wobble, size), 0.4))
+    s5 = F.add(F.mul(F.sin(y), 0.25), F.mul(F.sin(F.mul(y, 23.1984)), 0.02))
+    s3 = F.add(F.mul(F.sin(F.mul(x, 1.294)), 0.25), F.mul(F.sin(F.mul(x, 18.1984)), 0.04))
+    T = F.mul(F.mul(F.mul(I("Time"), 0.015), F.floor(F.mul(I("Wobble Speed"), 200.0))), I("Bubble Speed"))
+    inv = F.div(1.0, F.max(size, 0.001))
+    soft = F.mul(F.sub(1.0, I("Normal Blue")), 4.0)
+    color, cover, bx, by = (0.0, 0.0, 0.0), 0.0, 0.0, 0.0
+    for (dx, dy), (k5, k3), scale, drift, rate, freq in _BUBBLES:
+        t = F.mul(T, rate)
+        cx = F.mul(F.add(F.mul(F.add(x, F.add(F.mul(s5, k5), dx)), scale), F.mul(t, drift)), freq)
+        cy = F.mul(F.add(F.mul(F.add(y, F.add(F.mul(s3, k3), dy)), scale), t), freq)
+        cx, cy = (F.mul(F.sub(F.mul(F.fract(v), 2.0), 1.0), inv) for v in (cx, cy))
+        far = F.sqrt(F.add(F.mul(cx, cx), F.mul(cy, cy)))
+        alpha = F.sat(F.mul(soft, F.sub(1.0, far)))
+        lens = F.mul(F.mul(far, far), alpha)
+        color = F.add(color, F.mul(F.mix(I("Bubble Inner", 'v'), I("Bubble Outer", 'v'), F.mul(far, F.mul(far, far))), alpha))
+        cover = F.add(cover, alpha)
+        bx, by = F.add(bx, F.mul(cx, lens)), F.add(by, F.mul(cy, lens))
+    return color, F.mul(cover, size), F.mul(bx, size), F.mul(by, size)
 
 
 def liquid_group():
@@ -207,17 +255,31 @@ def liquid_group():
                     ("Back Offset", 2.0), ("Back Cylinder Or Sphere", 1.0), ("Back Fade", 0.0),
                     ("Liquid Brightness", 2.0), ("Hue Shift", 0.0), ("Inner Glow", 0.0), ("Brighten Empty Area", 1.0),
                     ("Liquid Roughness", 0.2), ("Wobble Speed", 0.3), ("Wobble Scale", 0.02),
-                    ("Wobble Wavelength", 6.0)):
+                    ("Wobble Wavelength", 6.0), ("Glass Transparency", 1.0), ("Liquid Transparency", 1.0),
+                    ("Refraction Brightness", 1.0), ("Glass Refraction", 1.04), ("Liquid Refraction", 0.8),
+                    ("Surface Refraction", 0.85), ("Bubble Scale", 0.3), ("Bubble Space", 1.5), ("Bubble Speed", 1.0),
+                    ("Bubbles Minimum", 0.1), ("Bubbles Maximum", 0.4), ("Bubble Depth Falloff", 1.0),
+                    ("Bubble Opacity", 1.0), ("Bubble Strength", 10.0),
+                    ("Refraction Roughness", 1.0), ("Liquid Specular", 1.0), ("Surface Specular", 1.0)):
         S(g, name, 'INPUT', 'NodeSocketFloat', d)
     for name in ("Level Upwards", "Level Sidewards", "Level Downwards"):
         S(g, name, 'INPUT', 'NodeSocketVector', (0.0, 0.0, 0.0))
     S(g, "Liquid Color", 'INPUT', 'NodeSocketColor', (0.8, 0.1, 0.2, 1.0))
     S(g, "Glass", 'INPUT', 'NodeSocketFloat', 0.0, 0.0, 1.0)
-    S(g, "Liquid See-Through", 'INPUT', 'NodeSocketFloat', 0.6, 0.0, 1.0)
+    S(g, "Normal Raw", 'INPUT', 'NodeSocketColor', (0.5, 0.5, 1.0, 1.0))
+    S(g, "Bubble Inner", 'INPUT', 'NodeSocketColor', (0.0, 0.0, 0.0, 1.0))
+    S(g, "Bubble Outer", 'INPUT', 'NodeSocketColor', (1.0, 1.0, 1.0, 1.0))
     S(g, "Color", 'OUTPUT', 'NodeSocketColor')
     S(g, "Liquid", 'OUTPUT', 'NodeSocketFloat')
     S(g, "Roughness", 'OUTPUT', 'NodeSocketFloat')
-    S(g, "Transmission", 'OUTPUT', 'NodeSocketFloat')
+    S(g, "Glass Tint", 'OUTPUT', 'NodeSocketColor')
+    S(g, "Glass Body", 'OUTPUT', 'NodeSocketColor')
+    S(g, "Glass Normal", 'OUTPUT', 'NodeSocketVector')
+    S(g, "Glass Roughness", 'OUTPUT', 'NodeSocketFloat')
+    S(g, "Liquid Shine", 'OUTPUT', 'NodeSocketColor')
+    S(g, "Liquid Roughness", 'OUTPUT', 'NodeSocketFloat')
+    S(g, "Liquid Normal", 'OUTPUT', 'NodeSocketVector')
+    S(g, "Glass Amount", 'OUTPUT', 'NodeSocketFloat')
     S(g, "IOR", 'OUTPUT', 'NodeSocketFloat')
     gin = g.nodes.new('NodeGroupInput')
     gout = g.nodes.new('NodeGroupOutput')
@@ -246,22 +308,31 @@ def liquid_group():
     a5 = F.add(F.mul(ag, ag), 0.01)
     vz = F.dot(V, U)
     W = I("Offset World", 'v')
-    level2 = F.sub(F.add(level, _wobble(F, W, U, t, nz, fres, a5, I)), F.mul(F.abs(vz), 0.05))
-    sharp = F.mul(F.mul(I("Sharpness"), m), F.mix(1.0, 0.2, F.pow(I("Normal Blue"), 1.5)))
+    px, py = _screen_plane(g, F, W, U)
+    wobble = _wobble(F, px, py, t, nz, fres, a5, I)
     height = F.div(F.dot(W, U), INCH)
-    d = F.sub(height, F.add(level2, tension))
+    b_color, b_amount, b_x, b_y = _bubbles(F, px, py, I, F.sub(F.add(F.add(level, tension), wobble), height), wobble)
+    level2 = F.sub(F.add(F.add(level, wobble), F.mul(b_amount, 0.025)), F.mul(F.abs(vz), 0.05))
+    sharp = F.mul(F.mul(I("Sharpness"), m), F.mix(1.0, 0.2, F.pow(I("Normal Blue"), 1.5)))
+    _ux, _uy, uz = F.sep(U)
+    meniscus = F.mul(F.mul(F.min(F.sat(F.sub(1.0, F.abs(uz))), 0.3), F.sub(fres, 0.2)), 1.5)
+    d = F.sub(height, F.add(F.add(level2, tension), meniscus))
     f1 = F.mul(F.sub(1.0, fres), F.sub(1.0, fres))
     waterline = F.mul(F.mul(F.sub(1.0, F.sat(F.mul(F.mul(F.abs(F.sub(d, 0.05)), f1), sharp))), f1), I("Water Line"))
     front = F.sub(1.0, F.sat(F.mul(F.mul(d, sharp), 0.25)))
     mx, my, mz = F.sep(I("Offset Model", 'v'))
     radius = F.div(F.length(F.vec3(mx, my, F.mul(mz, I("Back Cylinder Or Sphere")))), INCH)
     back_off = F.mul(F.mul(F.mul(F.mul(1.5, I("Back Offset")), F.pow(F.sat(vz), 2.0)), F.sub(1.0, fres)), radius)
-    back = F.mul(F.sub(1.0, F.sat(F.mul(F.mul(F.sub(d, back_off), sharp), 0.125))),
-                 F.sub(1.0, F.sat(F.mul(F.mul(F.sat(F.div(d, back_off)), I("Back Fade")), 0.5))))
+    beyond = F.sat(F.mul(F.mul(F.sub(d, back_off), sharp), 0.125))
+    fade = F.sub(1.0, F.sat(F.mul(F.mul(F.sat(F.div(d, back_off)), I("Back Fade")), 0.5)))
+    back = F.mul(F.sub(1.0, beyond), fade)
     cover = F.sat(F.add(F.add(waterline, front), back))
     liquid = F.sat(F.mul(cover, m))
     lc = F.mul(F.mul(I("Liquid Color", 'v'), I("Liquid Brightness")), F.sat(F.sub(1.0, waterline)))
     lc = _hue_rotate(F, lc, I("Hue Shift"))
+    # the game mixes them in at their own small size; the glass here is really see-through and shows less of them
+    b_mix = F.sat(F.mul(F.mul(b_amount, front), F.mul(I("Bubble Opacity"), BUBBLE_CONTRAST)))
+    lc = F.mul(lc, F.mix((1.0, 1.0, 1.0), F.mul(b_color, 4.0), b_mix))
     col = F.mul(base, F.mix((1.0, 1.0, 1.0), lc, liquid))
     glow = F.div(F.mul(F.mul(F.mul(lc, I("Liquid Brightness")), F.pow(F.sub(1.0, fres), 3.0)), liquid),
                  F.add(1.0, F.max(F.sub(level2, height), 0.0)))
@@ -269,11 +340,41 @@ def liquid_group():
     col = F.mul(col, F.add(1.0, F.mul(F.mul(I("Brighten Empty Area"), m), F.sat(F.sub(1.0, cover)))))
     F.feed(gout.inputs["Color"], col)
     F.feed(gout.inputs["Liquid"], liquid)
-    F.feed(gout.inputs["Roughness"], F.mix(0.08, I("Liquid Roughness"), liquid))
-    # glass charms (F_OPAQUE_REFRACT): the game fakes refraction; here the glass is really see-through, the
-    # liquid partly (tinted by its colour), both only inside the liquid mask
-    F.feed(gout.inputs["Transmission"], F.mul(F.mul(I("Glass"), m), F.mix(1.0, I("Liquid See-Through"), liquid)))
-    F.feed(gout.inputs["IOR"], F.mix(1.45, 1.33, liquid))
+    F.feed(gout.inputs["Roughness"], I("Normal Blue"))
+    # glass: the tint counts once. The game adds the refracted light and uses it as the diffuse colour too: twice, and
+    # the liquid is lit like a solid body
+    see = F.mix(I("Glass Transparency"), I("Liquid Transparency"), cover)
+    tint = F.mix(F.mul(col, F.mix(1.25, 0.75, fres)), (1.0, 1.0, 1.0), F.sat(F.sub(see, 1.0)))
+    tint = F.mul(tint, I("Refraction Brightness"))
+    F.feed(gout.inputs["Glass Tint"], F.mul(tint, 2.0))
+    F.feed(gout.inputs["Glass Body"], F.mul(tint, F.mul(cover, 0.8)))
+    F.feed(gout.inputs["Glass Amount"], F.mul(F.sat(F.mul(see, m)), I("Glass")))
+    # inside the liquid the refraction leans outwards, and the bubbles bend it
+    up = g.nodes.new("ShaderNodeVectorTransform")
+    up.vector_type, up.convert_from, up.convert_to = 'VECTOR', 'CAMERA', 'WORLD'
+    up.inputs["Vector"].default_value = (0.0, 1.0, 0.0)
+    cam_up = F.wrap(up.outputs["Vector"], 'v')
+    side = F._vmath('CROSS_PRODUCT', cam_up, F.mul(V, -1.0))
+    push = F.mul(F.add(F.mul(cam_up, b_y), F.mul(side, b_x)), F.mul(I("Bubble Strength"), front))
+    surface = F.sat(F.mul(F.sub(back, front), m))
+    flat = F.mul(F.mul(F.mul(F.sat(F.sub(1.0, F.mul(F.sub(F.sat(d), F.sat(F.sub(d, back_off))), 0.5))), cover), surface),
+                 F.add(F.mul(fade, 2.0 / 3.0), 0.25))
+    bent = F.normalize(F.mix(F.normalize(F.add(F.normalize(F.mix(N, V, -0.3)), push)),
+                             F.normalize(F.add(U, F.vec3(F.mul(wobble, 0.5), 0.0, 0.0))), flat))
+    F.feed(gout.inputs["Glass Normal"], F.normalize(F.mix(N, bent, F.mul(cover, 0.75))))
+    F.feed(gout.inputs["Glass Roughness"], F.mix(0.1, 1.0, F.sat(F.mul(I("Normal Blue"), I("Refraction Roughness")))))
+    # the liquid's own reflection: tinted, rougher on its surface and at the water line
+    above = F.sub(1.0, front)
+    rim = F.mul(F.mul(F.sub(1.0, F.sat(F.mul(F.mul(F.abs(F.sub(d, 0.09)), f1), sharp))), f1), F.mul(I("Water Line"), 2.0))
+    F.feed(gout.inputs["Liquid Roughness"], F.mix(F.mix(I("Normal Blue"), F.sat(I("Liquid Roughness")),
+                                                       F.sat(F.mul(F.sub(above, beyond), 2.0))), 0.75, F.sat(rim)))
+    share = F.mix(I("Liquid Specular"), F.mul(I("Surface Specular"), F.sat(F.mul(vz, 4.0))), above)
+    shine = F.mul(F.mul(F.mul(liquid, share), F.sat(F.sub(1.0, waterline))), F.sub(1.0, glass))
+    edge = F.pow(F.sat(F.sub(1.0, F.dot(V, bent))), 5.0)         # reflects 4 %, more at the edge, like any dielectric
+    F.feed(gout.inputs["Liquid Shine"], F.mul(F.mix(I("Color", 'v'), col, 0.5), F.mul(shine, F.mix(0.04, 1.0, edge))))
+    F.feed(gout.inputs["Liquid Normal"], bent)
+    ratio = F.mix(F.mix(I("Glass Refraction"), I("Liquid Refraction"), cover), I("Surface Refraction"), surface)
+    F.feed(gout.inputs["IOR"], F.max(F.div(1.0, ratio), 1.0))
     nb.auto_layout(g)
     return g
 
@@ -569,16 +670,19 @@ def store_slosh(game, mat, vmat_path):
             mat["cs2_expr_" + dp["m_name"]] = bytes(dp.get("m_value") or b"").hex()
 
 
-def set_slosh(mat, up, seed01):
+def set_slosh(mat, up, seed01, stirred=None):
     """Lean the liquid against the charm's acceleration. up: the charm's felt "up" (world up when hanging still,
-    tilted while it swings). The material's own expressions turn it into agitation and the liquid's gravity."""
+    tilted while it swings), stirred: the same at the widest point of the swing. The material's own expressions turn
+    them into the liquid's gravity and its agitation."""
     g = mat.node_tree.nodes.get(LIQUID_NODE) if mat.node_tree else None
     if g is None:
         return
     attrs = {vfx_expr.SEED_ATTRIBUTE: seed01, _SLOSH_ATTRIBUTE: (up[0], up[1], up[2], 0.0)}
     code = mat.get("cs2_expr_g_flTestAgitation")
     if code is not None:
-        g.inputs["Agitation"].default_value = vfx_expr.evaluate(bytes.fromhex(code), {}, attrs)[0]
+        s = stirred or up
+        g.inputs["Agitation"].default_value = vfx_expr.evaluate(
+            bytes.fromhex(code), {}, {**attrs, _SLOSH_ATTRIBUTE: (s[0], s[1], s[2], 0.0)})[0]
     code = mat.get("cs2_expr_g_vTestGravityDir")
     if code is not None:
         grav = vfx_expr.evaluate(bytes.fromhex(code), {}, attrs)
@@ -616,6 +720,7 @@ def _build_liquid(game, p, name, arm):
             sep.location = (-520, -250)
             nt.links.new(raw.outputs["Color"], sep.inputs["Color"])
             nt.links.new(sep.outputs[2], group.inputs["Normal Blue"])
+            nt.links.new(raw.outputs["Color"], group.inputs["Normal Raw"])
     if nmap is None:
         geo = nt.nodes.new("ShaderNodeNewGeometry")
         geo.location = (-520, 0)
@@ -637,21 +742,62 @@ def _build_liquid(game, p, name, arm):
     nt.links.new(_time_node(nt, (-520, -1200)).outputs[0], group.inputs["Time"])
     nt.links.new(group.outputs["Color"], bsdf.inputs["Base Color"])
     nt.links.new(group.outputs["Roughness"], bsdf.inputs["Roughness"])
-    trans = bsdf.inputs.get("Transmission Weight") or bsdf.inputs.get("Transmission")
-    if trans is not None:
-        nt.links.new(group.outputs["Transmission"], trans)
-        nt.links.new(group.outputs["IOR"], bsdf.inputs["IOR"])
+    surface = bsdf.outputs["BSDF"]
     if p.get("F_OPAQUE_REFRACT"):
+        surface = _glass(nt, group, bsdf, nmap)
         # EEVEE: refraction through the glass needs raytraced refraction on the material
         for attr, val in (("use_raytrace_refraction", True), ("use_screen_refraction", True)):
             if hasattr(mat, attr):
                 setattr(mat, attr, val)
-    # the glass: a clear coat over the whole charm
-    if "Coat Weight" in bsdf.inputs:
-        bsdf.inputs["Coat Weight"].default_value = 0.6
-        bsdf.inputs["Coat Roughness"].default_value = 0.03
-    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    out.location.x = 1250
+    nt.links.new(surface, out.inputs["Surface"])
     return mat
+
+
+def _glass(nt, group, bsdf, nmap):
+    """The glass over the charm's own surface: a tinted refraction with a reflection on it. Its back, and the way of the
+    light to what is inside, are clear."""
+    new = lambda kind, loc: (lambda n: (setattr(n, "location", loc), n)[1])(nt.nodes.new(kind))
+    ref = new("ShaderNodeBsdfRefraction", (450, -450))
+    spec = new("ShaderNodeBsdfPrincipled", (450, -650))
+    nt.links.new(group.outputs["Glass Body"], spec.inputs["Base Color"])
+    nt.links.new(group.outputs["Glass Roughness"], ref.inputs["Roughness"])
+    nt.links.new(group.outputs["Glass Normal"], ref.inputs["Normal"])
+    nt.links.new(group.outputs["Roughness"], spec.inputs["Roughness"])
+    if nmap is not None:
+        nt.links.new(nmap.outputs["Normal"], spec.inputs["Normal"])
+    shine = new("ShaderNodeBsdfGlossy" if hasattr(bpy.types, "ShaderNodeBsdfGlossy") else "ShaderNodeBsdfAnisotropic",
+                (450, -1250))                                   # the liquid's own reflection
+    nt.links.new(group.outputs["Liquid Roughness"], shine.inputs["Roughness"])
+    nt.links.new(group.outputs["Liquid Normal"], shine.inputs["Normal"])
+    nt.links.new(group.outputs["Liquid Shine"], shine.inputs["Color"])
+    nt.links.new(group.outputs["Glass Tint"], ref.inputs["Color"])
+    nt.links.new(group.outputs["IOR"], ref.inputs["IOR"])
+    add = new("ShaderNodeAddShader", (720, -500))
+    nt.links.new(ref.outputs[0], add.inputs[0])
+    nt.links.new(spec.outputs[0], add.inputs[1])
+    both = new("ShaderNodeAddShader", (800, -700))
+    nt.links.new(add.outputs[0], both.inputs[0])
+    nt.links.new(shine.outputs[0], both.inputs[1])
+    mix = new("ShaderNodeMixShader", (880, 0))
+    nt.links.new(group.outputs["Glass Amount"], mix.inputs[0])
+    nt.links.new(bsdf.outputs["BSDF"], mix.inputs[1])
+    nt.links.new(both.outputs[0], mix.inputs[2])
+    geo, path = new("ShaderNodeNewGeometry", (450, 550)), new("ShaderNodeLightPath", (450, 900))
+    clear = new("ShaderNodeMath", (720, 600))
+    clear.operation = 'MAXIMUM'
+    nt.links.new(geo.outputs["Backfacing"], clear.inputs[0])
+    nt.links.new(path.outputs["Is Shadow Ray"], clear.inputs[1])
+    part = new("ShaderNodeMath", (880, 400))
+    part.operation = 'MULTIPLY'
+    nt.links.new(clear.outputs[0], part.inputs[0])
+    nt.links.new(group.outputs["Glass Amount"], part.inputs[1])
+    through = new("ShaderNodeBsdfTransparent", (880, 200))
+    end = new("ShaderNodeMixShader", (1060, 100))
+    nt.links.new(part.outputs[0], end.inputs[0])
+    nt.links.new(mix.outputs[0], end.inputs[1])
+    nt.links.new(through.outputs[0], end.inputs[2])
+    return end.outputs[0]
 
 
 def _apply_liquid(nt, p):
@@ -669,9 +815,25 @@ def _apply_liquid(nt, p):
         "Brighten Empty Area": _f(p, "g_flBrightenEmptyArea"), "Liquid Roughness": _f(p, "g_flLiquidRoughness", 0.2),
         "Wobble Speed": _f(p, "g_flLiquidWobbleSpeed", 0.3), "Wobble Scale": _f(p, "g_flLiquidWobbleScale", 0.02),
         "Wobble Wavelength": _f(p, "g_flLiquidWobbleWavelength", 6.0),
+        "Glass Transparency": _f(p, "g_flCubeRefractTransparency", 1.0),
+        "Liquid Transparency": _f(p, "g_flCubeRefractLiquidTransparency", 1.0),
+        "Refraction Brightness": _f(p, "g_flCubeRefractBrightness", 1.0),
+        "Glass Refraction": _f(p, "g_flGlassRefraction", 1.04), "Liquid Refraction": _f(p, "g_flLiquidRefraction", 0.8),
+        "Surface Refraction": _f(p, "g_flLiquidSurfaceRefraction", 0.85),
+        "Bubble Scale": _f(p, "g_flBubbleScale"), "Bubble Space": _f(p, "g_flBubbleSpaceScale", 1.0),
+        "Bubble Speed": _f(p, "g_flBubbleSpeed", 1.0), "Bubbles Minimum": _f(p, "g_flBubblesMinimum"),
+        "Bubbles Maximum": _f(p, "g_flBubblesMaximum", 1.0), "Bubble Depth Falloff": _f(p, "g_flBubbleDepthFalloff", 1.0),
+        "Refraction Roughness": _f(p, "g_flRefractRoughnessMultiplier", 1.0),
+        "Liquid Specular": _f(p, "g_flLiquidSpecularStrength", 1.0),
+        "Surface Specular": _f(p, "g_flLiquidSurfaceSpecularStrength", 1.0),
+        "Bubble Opacity": _f(p, "g_flBubbleOpacity", 1.0), "Bubble Strength": _f(p, "g_flBubbleStrength", 1.0),
     }
+    for sock, key, d in (("Bubble Inner", "g_vBubbleColorInner", 0.0), ("Bubble Outer", "g_vBubbleColorOuter", 1.0)):
+        if sock in g.inputs:
+            g.inputs[sock].default_value = tuple(_lin(_v(p, key, (d, d, d, d))[:3])) + (1.0,)
     for k, v in vals.items():
-        g.inputs[k].default_value = v
+        if k in g.inputs:                               # (charms made with an older version have fewer)
+            g.inputs[k].default_value = v
     for sock, key in (("Level Upwards", "g_vLiquidLevelUpwardsMinMidMax"), ("Level Sidewards", "g_vLiquidLevelSidewardsMinMidMax"),
                       ("Level Downwards", "g_vLiquidLevelDownwardsMinMidMax")):
         g.inputs[sock].default_value = _v(p, key)[:3]

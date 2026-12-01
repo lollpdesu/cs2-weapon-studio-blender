@@ -474,7 +474,7 @@ def remove_charm(arm):
     objs = [arm] + list(arm.children_recursive)
     for key in ("cs2_liquid_center", "cs2_liquid_level"):
         o = bpy.data.objects.get(arm.get(key, "") or "")
-        if o is not None:
+        if o is not None and o not in objs:
             objs.append(o)
     for o in objs:
         data = o.data
@@ -1433,8 +1433,12 @@ def _slot_row(layout, context):
     row = box.row(align=True)
     if ui.active == "CHARM":
         if charm is not None:
-            row.prop(charm.cs2studio_charm, "pattern", text="Charm Pattern")
+            from . import weapon_ui
+            owner, name = weapon_ui.charm_field(weapon, charm)
+            row.prop(owner, name, text="Charm Pattern")
             row.prop(charm.cs2studio_charm, "physics", toggle=True)
+            if charm.get("cs2_liquid_center") and charm.cs2studio_charm.physics:
+                row.prop(charm.cs2studio_charm, "slosh", slider=True)
             row.operator(CS2STUDIO_OT_placement_remove.bl_idname, text="", icon='TRASH')
     else:
         node = stickers.get(int(ui.active)) if ui.active.isdigit() else None
