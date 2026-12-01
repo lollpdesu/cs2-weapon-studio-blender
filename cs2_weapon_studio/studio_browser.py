@@ -27,19 +27,19 @@ from bpy.types import Operator, Panel, PropertyGroup
 from . import browser as br
 from .gloves import RESOLUTIONS as GLOVE_RES
 from . import cs2data as cd
+from . import search as sx
 from . import weapon_list as wl
+from . import weapon_slots as wstk
 
-ICON_DIR = "panorama/images/econ/default_generated/"
+ICON_DIR = cd.ICON_FOLDER + "/"
 BASE_ICON = "panorama/images/econ/weapons/base_weapons/%s_png.vtex_c"
 STICKER_ICON = "panorama/images/econ/stickers/%s_png.vtex_c"
 WEARS = (("FN", 0.03), ("MW", 0.10), ("FT", 0.25), ("WW", 0.41), ("BS", 0.70))
-RARITIES = (  # (items_game rarity, CS2 name, colour icon)
-    ("common", "Consumer", 'STRIP_COLOR_09'), ("uncommon", "Industrial", 'STRIP_COLOR_05'),
-    ("rare", "Mil-Spec", 'STRIP_COLOR_05'), ("mythical", "Restricted", 'STRIP_COLOR_06'),
-    ("legendary", "Classified", 'STRIP_COLOR_07'), ("ancient", "Covert", 'STRIP_COLOR_01'),
-    ("immortal", "Contraband", 'STRIP_COLOR_03'), ("unusual", "Rare Special", 'STRIP_COLOR_03'))
+RARITIES = (  # (items_game rarity, CS2 name, colour if items_game has none)
+    ("common", "Consumer", "#b0c3d9"), ("uncommon", "Industrial", "#5e98d9"), ("rare", "Mil-Spec", "#4b69ff"),
+    ("mythical", "Restricted", "#8847ff"), ("legendary", "Classified", "#d32ce6"), ("ancient", "Covert", "#eb4b4b"),
+    ("immortal", "Contraband", "#e4ae39"), ("unusual", "Rare Special", "#ffd700"))
 RARITY_ORDER = {r[0]: i + 1 for i, r in enumerate(RARITIES)}
-RARITY_ICON = {r[0]: r[2] for r in RARITIES}
 FINISHES = (("PAPER", "Paper", 'STRIP_COLOR_09'), ("GLITTER", "Glitter", 'STRIP_COLOR_07'),
             ("EMBROIDERED", "Embroidered", 'STRIP_COLOR_08'), ("FOIL", "Foil", 'STRIP_COLOR_05'),
             ("HOLO", "Holo", 'STRIP_COLOR_06'), ("LENTICULAR", "Lenticular", 'STRIP_COLOR_04'),
@@ -48,7 +48,7 @@ FINISH_ICON = {f[0]: f[2] for f in FINISHES}
 CATEGORY_ICON = {"PISTOLS": 'MOD_WIREFRAME', "SMGS": 'SHADERFX', "RIFLES": 'ORIENTATION_GIMBAL',
                  "HEAVY": 'PIVOT_BOUNDBOX', "KNIVES": 'BRUSH_DATA'}
 
-_CATALOG = {"key": None, "skins": [], "charms": []}
+_CATALOG = {"key": None, "skins": [], "charms": [], "stickers": []}
 _FILTER = {}         # side -> {"key", "items"}
 _ICONS = {"coll": None, "queue": [], "queued": set(), "failed": set()}
 
@@ -56,13 +56,14 @@ _ICONS = {"coll": None, "queue": [], "queued": set(), "failed": set()}
 
 CATEGORY = "CS2 Studio"
 WS_TAG = "cs2_studio"
-WS_VERSION = 5                    # layout version of the template; an older tagged workspace is renamed "(old)"
+WS_VERSION = 7                    # layout version of the template; an older tagged workspace is renamed "(old)"
 WS_NAME = "CS2 Studio"
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cs2_studio_workspace.blend")
 TEXT_TAG = "cs2_studio_browser"
 # each browser area shows an empty text whose tag names its part (texts come with the workspace template)
 ROLES = ("SKINS_BAR", "SKINS_RAIL", "SKINS_GRID", "ITEMS_BAR", "ITEMS_RAIL", "ITEMS_GRID")
 ROLE_TEXT = {r: ".CS2 Studio " + r.replace("_", " ").title() for r in ROLES}
+AREA_ORDER = ("ITEMS_GRID", "SKINS_GRID", "SKINS_BAR", "SKINS_RAIL", "ITEMS_BAR", "ITEMS_RAIL")   # in the template
 
 
 def role_of(area):
@@ -131,13 +132,14 @@ def _catalog(context):
     if _CATALOG["key"] == key:
         return _CATALOG
     game = cd.Game.open(root)
+    icons = [n[:-len("_light_png")].lower() for n in
+             cd.list_names(game.vpk_file).get("vtex_c", {}).get(cd.ICON_FOLDER, []) if n.endswith("_light_png")]
     kits = data.get("paint_kits") or {}
     by_name = {}
     for pid, kit in kits.items():
         if kit and kit[0]:
             by_name.setdefault(kit[0].lower(), int(pid))
     names = data.get("paint_names") or {}
-    rarity = data.get("paint_rarity") or {}
     classes = sorted(((info[2].lower(), k) for k, info in wl.WEAPONS.items()), key=lambda c: -len(c[0]))
     skins = []
     for k, info in wl.WEAPONS.items():
@@ -145,8 +147,8 @@ def _catalog(context):
         r = "unusual" if wl.is_knife(k) and k not in ("knife", "knife_t") else ""
         skins.append({"key": k, "pid": 0, "name": "Vanilla", "weapon": info[0], "cat": info[3],
                       "icon": BASE_ICON % info[2], "rarity": r, "rank": RARITY_ORDER.get(r, 0)})
-    for path, _d in game.vpk.glob(ICON_DIR + "*_light_png.vtex_c"):
-        base = path[len(ICON_DIR):-len("_light_png.vtex_c")].lower()
+    for base in icons:
+        path = ICON_DIR + base + "_light_png.vtex_c"
         for cls_name, k in classes:
             if not base.startswith(cls_name + "_"):
                 continue
@@ -155,7 +157,7 @@ def _catalog(context):
                 continue
             info = wl.WEAPONS[k]
             kit_name = base[len(cls_name) + 1:]
-            r = "unusual" if wl.is_knife(k) else rarity.get(str(pid), "")
+            r = "unusual" if wl.is_knife(k) else cd.skin_rarity(data, info[2], pid)
             skins.append({"key": k, "pid": pid, "name": _finish_label(names.get(str(pid), kit_name), kit_name),
                           "weapon": info[0], "cat": info[3], "icon": path, "rarity": r,
                           "rank": RARITY_ORDER.get(r, 0)})
@@ -164,9 +166,11 @@ def _catalog(context):
     from . import gloves as glove_mod
     gloves = data.get("gloves") or {}
     for did, (gcls, gname, _model) in gloves.items():
-        prefix = ICON_DIR + gcls.lower() + "_"
-        for path, _d in game.vpk.glob(prefix + "*_light_png.vtex_c"):
-            kit_name = path[len(prefix):-len("_light_png.vtex_c")].lower()
+        prefix = gcls.lower() + "_"
+        for base in icons:
+            if not base.startswith(prefix):
+                continue
+            path, kit_name = ICON_DIR + base + "_light_png.vtex_c", base[len(prefix):]
             pid = by_name.get(kit_name)
             if pid is None or glove_mod.glove_finish(game, data, pid) is None:
                 continue
@@ -184,6 +188,14 @@ def _catalog(context):
         if k not in best or score > best[k][0]:
             best[k] = (score, s)
     skins = [v[1] for v in best.values()]
+    for s in skins:
+        s["hay"] = sx.hay("%s %s %s" % (s["weapon"], s["name"], sx.ALIASES.get(s["key"], "")))
+    # stickers are also found by their collection's name
+    labels = dict(data.get("collections") or [])
+    rank = data.get("sticker_rank") or {}
+    stickers = [{"sid": s[0], "name": s[1], "icon": STICKER_ICON % s[2], "type": s[4], "group": s[3],
+                 "rank": rank.get(str(s[0]), 0), "hay": sx.hay("%s %s %s" % (s[1], s[2], labels.get(s[3], "")))}
+                for s in data.get("stickers") or []]
     charms = []
     for kid, kc in (data.get("keychains") or {}).items():
         model = kc[1]
@@ -191,8 +203,9 @@ def _catalog(context):
             "Souvenir" if "highlight" in (kc[0] or "").lower() or "2025" in model or "2026" in model else
             "Weapon Charms" if "/weapon_1/" in model else "Dr. Boom" if "/drboom/" in model else
             "Missing Link Community" if "community" in (kc[3] or "") else "Missing Link")
-        charms.append({"kid": kid, "name": kc[0], "group": group, "icon": "panorama/images/%s_png.vtex_c" % kc[3]})
-    _CATALOG.update(key=key, skins=skins, charms=charms)
+        charms.append({"kid": kid, "name": kc[0], "group": group, "icon": "panorama/images/%s_png.vtex_c" % kc[3],
+                       "rank": kc[4] if len(kc) > 4 else 0, "hay": sx.hay("%s %s" % (kc[0], group))})
+    _CATALOG.update(key=key, skins=skins, charms=charms, stickers=stickers)
     _FILTER.clear()
     return _CATALOG
 
@@ -206,11 +219,8 @@ def pw_icons(context):
     lv_file = cd.lv_path_for(root)
     key = (root, lv_file, os.path.getmtime(lv_file) if lv_file else 0)
     if _PW["key"] != key:
-        icons = set()
-        if lv_file:
-            game = cd.Game.open(root, perfect_world=True)
-            if hasattr(game, "lv"):
-                icons = {p.lower() for p, _d in game.lv.glob(ICON_DIR + "*_light_png.vtex_c")}
+        names = cd.list_names(lv_file).get("vtex_c", {}).get(cd.ICON_FOLDER, []) if lv_file else []
+        icons = {(ICON_DIR + n + ".vtex_c").lower() for n in names if n.endswith("_light_png")}
         _PW.update(key=key, icons=icons)
     return _PW["icons"]
 
@@ -227,17 +237,12 @@ def weapon_has_pw(context, weapon):
     return (ICON_DIR + "%s_%s_light_png.vtex_c" % (cls_name, kit[0])).lower() in pw_icons(context)
 
 
-def _matches(text, words):
-    t = text.lower()
-    return all(w in t for w in words)
-
-
 def items(context, side=None):
     """The filtered, sorted entries of one side of the browser."""
     side = side or side_of(context)
     ui = state(context, side)
     data = br.load_index(context)
-    words = [w for w in ui.search.lower().replace(",", " ").split() if w]
+    words = sx.words(ui.search)
     if side == "SKINS":
         fkey = (id(data), ui.category, ui.weapon, tuple(sorted(ui.rarity)), tuple(words), ui.sort)
     else:
@@ -255,7 +260,7 @@ def items(context, side=None):
                 continue
             if ui.rarity and s["rarity"] not in ui.rarity:
                 continue
-            if words and not _matches(s["weapon"] + " " + s["name"], words):
+            if not sx.matches(s["hay"], words):
                 continue
             out.append(s)
         if ui.sort == 'RARITY':
@@ -265,24 +270,26 @@ def items(context, side=None):
         else:
             out.sort(key=lambda s: (s["weapon"], s["name"] != "Vanilla", s["name"].lower()))
     elif ui.section == 'STICKERS':
-        for s in data.get("stickers") or []:
-            if ui.group and s[3] != ui.group:
+        for s in cat["stickers"]:
+            if ui.group and s["group"] != ui.group:
                 continue
-            if ui.finish and s[4] not in ui.finish:
+            if ui.finish and s["type"] not in ui.finish:
                 continue
-            if words and not _matches(s[1] + " " + s[2].replace("/", " ").replace("_", " "), words):
-                continue
-            out.append({"sid": s[0], "name": s[1], "icon": STICKER_ICON % s[2], "type": s[4]})
+            if sx.matches(s["hay"], words):
+                out.append(s)
         if ui.sort == 'NAME':
             out.sort(key=lambda s: s["name"].lower())
+        elif ui.sort == 'RARITY':
+            out.sort(key=lambda s: -s["rank"])           # (stable: newest first within a rarity)
     else:
         for c in cat["charms"]:
             if ui.group and c["group"] != ui.group:
                 continue
-            if words and not _matches(c["name"], words):
-                continue
-            out.append(c)
+            if sx.matches(c["hay"], words):
+                out.append(c)
         out.sort(key=lambda c: c["name"].lower() if ui.sort == 'NAME' else int(c["kid"]))
+        if ui.sort == 'RARITY':
+            out.sort(key=lambda c: -c["rank"])
     _FILTER[side] = {"key": fkey, "items": out}
     return out
 
@@ -308,6 +315,35 @@ def icon_id(vtex):
         if not bpy.app.timers.is_registered(_load_icons):
             bpy.app.timers.register(_load_icons, first_interval=0.01)
     return 0
+
+
+_SWATCHES = {"coll": None}
+
+
+def rarity_icon(context, rarity):
+    """A small square in the rarity's own colour (Blender's colour icons can't tell all of them apart)."""
+    if not rarity:
+        return 0
+    if _SWATCHES["coll"] is None:
+        from bpy.utils import previews
+        _SWATCHES["coll"] = previews.new()
+    pc = _SWATCHES["coll"]
+    if rarity not in pc:
+        import numpy as np
+        h = (br.load_index(context).get("rarity_hex") or {}).get(rarity) or next(
+            (r[2] for r in RARITIES if r[0] == rarity), "#b0c3d9")
+        rgb = [int(h.lstrip("#")[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
+        n = 32
+        y, x = np.mgrid[0:n, 0:n] + 0.5
+        # a rounded square with a soft edge
+        dx, dy = np.abs(x - n / 2) - 8.0, np.abs(y - n / 2) - 8.0
+        d = np.hypot(np.maximum(dx, 0), np.maximum(dy, 0)) + np.minimum(np.maximum(dx, dy), 0) - 4.0
+        a = np.clip(0.5 - d, 0.0, 1.0)
+        px = np.concatenate([np.array(rgb, np.float32) * a[..., None], a[..., None]], -1).astype(np.float32)
+        pv = pc.new(rarity)
+        pv.icon_size = (n, n)
+        pv.icon_pixels_float.foreach_set(px.ravel())
+    return pc[rarity].icon_id
 
 
 def _load_icons():
@@ -361,7 +397,7 @@ class CS2STUDIO_BrowserUI(PropertyGroup):
                            description="Search weapons and finishes; every word has to match")
     sort: _sort_prop()
     rarity: EnumProperty(name="Rarity", options={'ENUM_FLAG'}, update=_reset_page,
-                         items=[(r[0], r[1], "Show %s finishes" % r[1], r[2], 1 << i) for i, r in enumerate(RARITIES)])
+                         items=[(r[0], r[1], "Show %s finishes" % r[1], 1 << i) for i, r in enumerate(RARITIES)])
     page: IntProperty(default=0, min=0)
     per_page: IntProperty(name="Per Page", default=48, min=12, max=300, update=_reset_page)
     preview_scale: _scale_prop()
@@ -374,6 +410,10 @@ class CS2STUDIO_BrowserUI(PropertyGroup):
     nametag_text: StringProperty(name="Name", maxlen=20)
     glove_res: EnumProperty(name="Glove Resolution", default="1024", items=GLOVE_RES)
     armature: BoolProperty(name="Armature", default=False, description="Also import the weapon's armature")
+    replace: BoolProperty(name="Replace", default=False,
+                          description="A finish clicked below goes on the selected weapon if it is of that type (it "
+                                      "keeps its wear, pattern, stickers, charm, StatTrak and name tag), otherwise "
+                                      "the weapon is imported")
     model: EnumProperty(name="Model", default='DEFAULT', items=[('DEFAULT', "Original", "The model the game uses for this finish (legacy finishes: the legacy model)"),
                  ('LEGACY', "Legacy", "Always the legacy (CS:GO) model"),
                  ('CS2', "CS2", "Always the CS2 model")])
@@ -468,53 +508,156 @@ def studio_workspace():
     return next((ws for ws in bpy.data.workspaces if ws.get(WS_TAG) == WS_VERSION), None)
 
 
-def _retire_old_workspaces():
-    """A CS2 Studio workspace from an older template stays in the file under another name, untagged."""
-    for ws in bpy.data.workspaces:
-        v = ws.get(WS_TAG)
-        if v is not None and v != WS_VERSION:
+def _delete_workspace(ws):
+    """Delete this workspace. A window in the override would make the operator take the one that window shows."""
+    with bpy.context.temp_override(workspace=ws):
+        if bpy.context.workspace == ws:
+            ws.id_properties_clear()        # (Blender prints an error for a workspace with custom properties)
+            bpy.ops.workspace.delete()
+
+
+def _drop_old_workspaces(win):
+    """Remove the CS2 Studio workspaces of older versions (one that another window shows only loses its tag)."""
+    for ws in list(bpy.data.workspaces):
+        if ws.get(WS_TAG) in (None, WS_VERSION):
+            continue
+        if any(w != win and w.workspace == ws for w in bpy.context.window_manager.windows):
             del ws[WS_TAG]
             ws.name = "CS2 Studio (old)"
+        else:
+            _delete_workspace(ws)
 
 
-def _load_workspace():
-    """Append the template workspace. Its sidebars are stored as wide as Blender allows, so each fills its area
-    (Blender narrows a sidebar to its area). bpy.ops.workspace.append_activate would reset them to the default
-    width; appending through bpy.data.libraries keeps them. The role texts come along (loaded by name)."""
+def _template(win):
+    """The workspace template, laid out for this window's size and UI scale (see workspace_fit)."""
+    from . import workspace_fit
+    try:
+        areas = win.screen.areas
+        return workspace_fit.fitted(
+            TEMPLATE, os.path.join(br._cache_dir(), "workspace.blend"), max(a.x + a.width for a in areas) + 2,
+            max(a.y + a.height for a in areas) - min(a.y for a in areas), bpy.context.preferences.system.ui_scale)
+    except Exception as e:
+        print("CS2 Studio: workspace not fitted to the window:", e)
+        return TEMPLATE
+
+
+def _load_workspace(win):
+    """Append the template workspace. bpy.ops.workspace.append_activate would reset the sidebars to the default width;
+    appending through bpy.data.libraries keeps them. The role texts come along (loaded by name)."""
+    path = _template(win)
+    libs = set(bpy.data.libraries)
     have = {t.name for t in bpy.data.texts if t.get(TEXT_TAG) in ROLES}
-    with bpy.data.libraries.load(TEMPLATE, link=False) as (src, dst):
+    with bpy.data.libraries.load(path, link=False) as (src, dst):
         dst.workspaces = [WS_NAME]
         dst.texts = [n for n in ROLE_TEXT.values() if n in src.texts and n not in have]
     ws = dst.workspaces[0] if dst.workspaces else None
     if ws is not None:
         ws[WS_TAG] = WS_VERSION
+        areas = [a for a in ws.screens[0].areas if a.type == 'TEXT_EDITOR']
+        for a, role in zip(areas, AREA_ORDER):
+            if role_of(a) != role:
+                a.spaces.active.text = next((t for t in bpy.data.texts if t.get(TEXT_TAG) == role), None)
+    for lib in [l for l in bpy.data.libraries if l not in libs]:       # nothing stays linked to it
+        bpy.data.libraries.remove(lib)
     return ws
 
 
-def _show_tab(win_ptr, tries):
-    """Open the CS2 Studio tab in the browser sidebars (they also hold the Text Editor's own tab)."""
+def _is_blank(area):
+    """Blender doesn't draw a sidebar that is wider than its area; the text editor's own region then fills it."""
+    ui = next((r for r in area.regions if r.type == 'UI'), None)
+    main = next((r for r in area.regions if r.type == 'WINDOW'), None)
+    return ui is not None and main is not None and area.spaces.active.show_region_ui and \
+        ui.width + main.width > area.width + 16
+
+
+def _refit(win):
+    """Replace the window's CS2 Studio workspace by one laid out for its present size."""
+    old = win.workspace
+    ws = _load_workspace(win)
+    if ws is None:
+        return None
+    for w in bpy.context.window_manager.windows:
+        if w == win or w.workspace == old:
+            w.workspace = ws
+    _delete_workspace(old)
+    win_ptr = win.as_pointer()
+    bpy.app.timers.register(lambda: _show_tab(win_ptr, 0), first_interval=0.3)
+    bpy.app.timers.register(_rename_workspace, first_interval=0.3)
+    return ws
+
+
+def _rename_workspace():
+    """Once the workspace it replaces is gone, the new one gets its plain name."""
+    ws = studio_workspace()
+    if ws is not None and ws.name != WS_NAME and WS_NAME not in bpy.data.workspaces:
+        ws.name = WS_NAME
+    return None
+
+
+_GUARD = {}            # window -> (how often its sidebars were found blank, the layout that was tried)
+
+
+def _guard():
+    """The window got narrower, the UI scale larger or the file comes from a bigger screen: the sidebars no longer
+    fit. Opening them again is enough in most cases, otherwise the workspace is laid out anew."""
+    try:
+        for win in bpy.context.window_manager.windows:
+            key = win.as_pointer()
+            if win.workspace.get(WS_TAG) is None:
+                _GUARD.pop(key, None)
+                continue
+            blank = [a for a in browser_areas(win.screen) if _is_blank(a)]
+            if not blank:
+                _GUARD.pop(key, None)
+                continue
+            n, tried = _GUARD.get(key, (0, None))
+            size = (win.width, win.height, bpy.context.preferences.system.ui_scale)
+            if n == 0:
+                for a in blank:
+                    a.spaces.active.show_region_ui = False
+                    a.spaces.active.show_region_ui = True
+            elif n >= 2 and tried != size and not len(getattr(win, "modal_operators", ())):
+                tried = size
+                _refit(win)
+            _GUARD[key] = (n + 1, tried)
+    except Exception as e:
+        print("CS2 Studio: workspace check failed:", e)
+    return 0.7
+
+
+def _show_tab(win_ptr, tries, done=()):
+    """Open the CS2 Studio tab in the browser sidebars (they also hold the Text Editor's own tab). A sidebar has no tabs
+    before it is drawn, and a minimized window isn't: wait for it. Each sidebar is set once, then the tab is the user's."""
     win = next((w for w in bpy.context.window_manager.windows if w.as_pointer() == win_ptr), None)
     if win is None:
         return None
-    pending = False
+    done, waiting = set(done), False
     for a in browser_areas(win.screen):
         for r in a.regions:
-            if r.type == 'UI' and r.active_panel_category != CATEGORY:
-                try:
+            if r.type != 'UI' or r.as_pointer() in done:
+                continue
+            try:
+                if r.active_panel_category != CATEGORY:
                     r.active_panel_category = CATEGORY
-                except (TypeError, ValueError, AttributeError):
-                    pending = True
-                a.tag_redraw()
-    if pending and tries < 10:
-        bpy.app.timers.register(lambda: _show_tab(win_ptr, tries + 1), first_interval=0.2)
+                done.add(r.as_pointer())
+            except (TypeError, ValueError, AttributeError):
+                waiting = True
+            a.tag_redraw()
+    if waiting:
+        bpy.app.timers.register(lambda: _show_tab(win_ptr, tries + 1, done), first_interval=0.2 if tries < 10 else 1.0)
     return None
 
 
 class CS2STUDIO_OT_open_studio(Operator):
     bl_idname = "cs2studio.open_studio"
     bl_label = "Open CS2 Studio"
-    bl_description = ("Switch to the CS2 Studio workspace: skins on the left, the 3D view in the middle, stickers "
-                      "and charms on the right")
+
+    @classmethod
+    def description(cls, context, props):
+        if context.workspace == studio_workspace():
+            return "Lay out the CS2 Studio workspace anew for this window"
+        return ("Switch to the CS2 Studio workspace: skins on the left, the 3D view in the middle, stickers and charms "
+                "on the right")
 
     def execute(self, context):
         try:
@@ -522,19 +665,24 @@ class CS2STUDIO_OT_open_studio(Operator):
         except Exception as e:
             self.report({'ERROR'}, "Could not read the CS2 item list: %s" % e)
             return {'CANCELLED'}
+        win = context.window
         ws = studio_workspace()
-        if ws is None:
-            _retire_old_workspaces()
+        if ws is not None and win.workspace == ws:
+            ws = _refit(win)
+        elif ws is None:
             if not os.path.isfile(TEMPLATE):
                 self.report({'ERROR'}, "The workspace template is missing: %s" % TEMPLATE)
                 return {'CANCELLED'}
-            ws = _load_workspace()
-            if ws is None:
-                self.report({'ERROR'}, "Could not add the CS2 Studio workspace")
-                return {'CANCELLED'}
-        context.window.workspace = ws
-        win_ptr = context.window.as_pointer()
+            ws = _load_workspace(win)
+        if ws is None:
+            self.report({'ERROR'}, "Could not add the CS2 Studio workspace")
+            return {'CANCELLED'}
+        if win.workspace != ws:
+            win.workspace = ws
+        _drop_old_workspaces(win)
+        win_ptr = win.as_pointer()
         bpy.app.timers.register(lambda: _show_tab(win_ptr, 0), first_interval=0.2)
+        bpy.app.timers.register(_rename_workspace, first_interval=0.3)
         if selected_weapon(context) is not None:
             context.window_manager.cs2studio_browser.target = 'WEAPON'
         return {'FINISHED'}
@@ -629,8 +777,9 @@ def _filter_row(layout, ui, prop, entries, side):
     col = layout.column(align=True)
     grid = col.grid_flow(row_major=True, columns=(len(buttons) + 1) // 2, even_columns=True, align=True)
     for ident, label, icon in buttons:
-        op = grid.operator(CS2STUDIO_OT_browser_filter.bl_idname, text=label, icon=icon,
-                           depress=(ident in cur) if ident else not cur)
+        kw = {"icon": icon} if isinstance(icon, str) else {"icon_value": icon}
+        op = grid.operator(CS2STUDIO_OT_browser_filter.bl_idname, text=label,
+                           depress=(ident in cur) if ident else not cur, **kw)
         op.prop, op.value, op.side = prop, ident, side
 
 
@@ -670,15 +819,20 @@ class CS2STUDIO_OT_browser_skin(Operator):
 
     @classmethod
     def description(cls, context, props):
+        from . import replace
+        weapon = selected_weapon(context)
+        if context.window_manager.cs2studio_ui.replace and replace.fits(weapon, props.weapon):
+            return "Put this finish on %s" % weapon.name
         if props.weapon.startswith("glove:"):
             return "Import these gloves with their armature (wear from New Imports)"
         return "Import the %s with this finish (wear, pattern, StatTrak and name tag from the options above)" % (
             wl.display(props.weapon) if props.weapon in wl.WEAPONS else "weapon")
 
     def execute(self, context):
-        from . import inspect_import
+        from . import inspect_import, replace
         ui = context.window_manager.cs2studio_ui
         data = br.load_index(context)
+        weapon, warn = selected_weapon(context), False
         did = int(self.weapon[6:]) if self.weapon.startswith("glove:") else _defindex(data, self.weapon)
         if did is None:
             self.report({'WARNING'}, "This weapon is not in the CS2 item list")
@@ -690,9 +844,12 @@ class CS2STUDIO_OT_browser_skin(Operator):
                 "kills": ui.kills if ui.stattrak else 0}
         try:
             with context.temp_override(**_view3d_override(context)):
-                _obj, msg, warn = inspect_import.import_item(bpy.context, item, stickers=False, armature=ui.armature,
-                                                             charms=False, model=ui.model,
-                                                             glove_res=int(ui.glove_res))
+                if ui.replace and replace.fits(weapon, self.weapon):
+                    msg = replace.replace(bpy.context, weapon, self.paint, ui.wear, ui.seed, ui.model)
+                else:
+                    _obj, msg, warn = inspect_import.import_item(bpy.context, item, stickers=False,
+                                                                 armature=ui.armature, charms=False, model=ui.model,
+                                                                 glove_res=int(ui.glove_res))
         except inspect_import.ImportProblem as e:
             self.report({'WARNING'}, str(e))
             return {'CANCELLED'}
@@ -719,6 +876,8 @@ def _hang(context, kc, sticker, pattern):
     from . import charms
     weapon = selected_weapon(context)
     offset = None
+    if weapon is not None and not charms.takes_charm(weapon):
+        raise ValueError("Charms only hang on guns")
     if weapon is not None:
         for old in weapon_charms(weapon):
             offset = tuple(old.location) if offset is None else offset
@@ -755,8 +914,9 @@ class CS2STUDIO_OT_browser_sticker(Operator):
         st.target = 'WEAPON'
         st.wear = 0.0              # new stickers come unscraped: the Scrape slider under the slots changes it
         weapon = selected_weapon(context)
-        if weapon is None or weapon.get("cs2_weapon") not in wl.WEAPONS:
-            self.report({'WARNING'}, "Select a weapon in the scene first")
+        if weapon is None or weapon.get("cs2_weapon") not in wstk.WEAPONS:
+            self.report({'WARNING'}, "Select a gun in the scene first" if weapon is None else
+                        "Stickers only go on guns")
             return {'CANCELLED'}
         node = sticker_slots(weapon).get(int(ui.active)) if ui.active.isdigit() else None
         if node is not None:
@@ -842,6 +1002,9 @@ class CS2STUDIO_OT_browser_charm(Operator):
         sticker = br.sticker_by_id(context.window_manager.cs2studio_browser.selected) if slab else None
         try:
             weapon = _hang(context, kc, sticker, ui.charm_pattern)
+        except ValueError as e:
+            self.report({'WARNING'}, str(e))
+            return {'CANCELLED'}
         except Exception as e:
             import traceback
             traceback.print_exc()
@@ -891,7 +1054,9 @@ class CS2STUDIO_OT_placement_remove(Operator):
             for arm in weapon_charms(weapon):
                 remove_charm(arm)
         else:
-            node = sticker_slots(weapon).get(int(ui.active))
+            from . import own
+            own.make_own(weapon)
+            node = sticker_slots(weapon).get(int(ui.active)) if ui.active.isdigit() else None
             if node is None:
                 return {'CANCELLED'}
             wg = node.id_data
@@ -1040,48 +1205,46 @@ class CS2STUDIO_PT_skins_bar(_BrowserPanel, Panel):
         row.separator()
         row.prop(context.window_manager, "cs2studio_perfect_world", toggle=True, icon='WORLD')
         _wear_row(box, ui, "wear", ui.wear, CS2STUDIO_OT_browser_wear.bl_idname, ui, "seed")
-        _filter_row(layout, ui, "rarity", RARITIES, "SKINS")
+        _filter_row(layout, ui, "rarity", [(r[0], r[1], rarity_icon(context, r[0])) for r in RARITIES], "SKINS")
         entries = _entries(layout, context, "SKINS")
         if entries is not None:
             _pager(layout, ui, len(entries), "SKINS")
 
     def _selected(self, context, box):
-        """The weapon selected in the scene: wear, pattern, StatTrak kills and name tag, changed live."""
-        from . import weapon_ui
+        """The weapon selected in the scene, changed live: name, StatTrak and name tag, wear and pattern. Always three
+        rows, so the bar keeps its height."""
+        from . import gloves, weapon_ui
+        ui = context.window_manager.cs2studio_ui
         weapon = selected_weapon(context)
         glove = weapon is not None and bool(weapon.get("cs2_glove"))
         has_skin = weapon is not None and (bool(weapon.get("cs2_skin_compmat")) or glove)
-        st = weapon_ui._module(weapon, 'STATTRAK') if weapon is not None else None
-        tag = weapon_ui._module(weapon, 'NAMETAG') if weapon is not None else None
         row = box.row(align=True)
         row.label(text=weapon.name if weapon is not None else "Selected Weapon", icon='OBJECT_DATA')
         if has_skin:
             sub = row.row(align=True)
+            sub.ui_units_x = 6
             sub.enabled = weapon.cs2studio_perfect_world or weapon_has_pw(context, weapon)
             sub.prop(weapon, "cs2studio_perfect_world", toggle=True, icon='WORLD')
+        sub = row.row(align=True)
+        sub.ui_units_x = 4.5
+        sub.prop(ui, "replace", toggle=True, icon='UV_SYNC_SELECT')
+        row = box.row(align=True)
         if glove:
-            sub = row.row(align=True)
-            sub.ui_units_x = 4
-            sub.prop(weapon, "cs2studio_glove_res", text="")
-        if st is not None:
-            row.prop(st, "kills", text="StatTrak™")
-        if tag is not None:
-            row.prop(tag, "text", text="")
-        # always a second row, so the bar keeps its height
+            row.label(text="Baking..." if gloves.baking(weapon) else "Resolution")
+            row.prop(weapon, "cs2studio_glove_res", expand=True)
+        else:
+            weapon_ui.module_fields(row, weapon, ui)
         if not has_skin:
             row = box.row(align=True)
             row.enabled = False
             row.label(text="no weapon selected" if weapon is None else "no skin")
             return
-        if glove:
-            # classic glove finishes have no pattern; the newer ones place their layers by it. Wear and pattern
-            # bake the finish again after the value stops changing
-            seeded = bool(weapon.get("cs2_glove_seeded"))
-            _wear_row(box, weapon, "cs2studio_wear", weapon.cs2studio_wear, CS2STUDIO_OT_weapon_wear.bl_idname,
-                      weapon if seeded else None, "cs2studio_seed" if seeded else None, lock=weapon)
-            return
-        _wear_row(box, weapon, "cs2studio_wear", weapon.cs2studio_wear, CS2STUDIO_OT_weapon_wear.bl_idname,
-                  weapon, "cs2studio_seed", lock=weapon)
+        # classic glove finishes have no pattern; the newer ones place their layers by it. Wear and pattern bake the
+        # finish again after the value stops changing
+        seeded = not glove or bool(weapon.get("cs2_glove_seeded"))
+        wear, seed = ("cs2studio_glove_wear", "cs2studio_glove_seed") if glove else ("cs2studio_wear", "cs2studio_seed")
+        _wear_row(box, weapon, wear, weapon.cs2studio_wear, CS2STUDIO_OT_weapon_wear.bl_idname,
+                  weapon if seeded else None, seed if seeded else None, lock=weapon)
 
 
 class CS2STUDIO_PT_skins_rail(_BrowserPanel, Panel):
@@ -1119,6 +1282,7 @@ class CS2STUDIO_PT_skins_rail(_BrowserPanel, Panel):
         row = box.row(align=True)
         row.prop(st, "link_stickers", toggle=True)
         row.prop(st, "link_charms", toggle=True)
+        row.prop(st, "link_armature", text="", toggle=True, icon='OUTLINER_OB_ARMATURE')
         box.prop(st, "link_model", text="")
         box.prop(st, "link_perfect_world", toggle=True, icon='WORLD')
         col = box.column(align=True)
@@ -1154,8 +1318,8 @@ class CS2STUDIO_PT_skins_grid(_BrowserPanel, Panel):
                     sub = row.row()
                     sub.alignment = 'RIGHT'
                     sub.label(text="", icon='WORLD')
-            op = col.operator(CS2STUDIO_OT_browser_skin.bl_idname, text=e["name"],
-                              icon=RARITY_ICON.get(e["rarity"], 'BLANK1'))
+            icon = {"icon_value": rarity_icon(context, e["rarity"])} if e["rarity"] else {"icon": 'BLANK1'}
+            op = col.operator(CS2STUDIO_OT_browser_skin.bl_idname, text=e["name"], **icon)
             op.weapon, op.paint = e["key"], e["pid"]
         _grid(context, layout, ui, entries, page, card, context.region.width)
         _pager(layout, ui, len(entries), "SKINS")
@@ -1275,7 +1439,7 @@ def _slot_row(layout, context):
     else:
         node = stickers.get(int(ui.active)) if ui.active.isdigit() else None
         if node is not None:
-            row.prop(node.inputs["Wear"], "default_value", text="Scrape", slider=True)
+            row.prop(weapon, "cs2studio_scrape", slider=True)
             row.operator(CS2STUDIO_OT_placement_remove.bl_idname, text="", icon='TRASH')
 
 
@@ -1320,6 +1484,8 @@ def _perfect_world_update(self, context):
 def register():
     for c in classes:
         bpy.utils.register_class(c)
+    if not bpy.app.background:
+        bpy.app.timers.register(_guard, first_interval=1.0, persistent=True)
     bpy.types.WindowManager.cs2studio_perfect_world = BoolProperty(
         name="Perfect World", default=False, update=_perfect_world_update,
         description="Use the Perfect World (China) versions of skins and stickers, as the game's csgo_lv files "
@@ -1329,6 +1495,8 @@ def register():
 
 
 def unregister():
+    if bpy.app.timers.is_registered(_guard):
+        bpy.app.timers.unregister(_guard)
     if bpy.app.timers.is_registered(_load_icons):
         bpy.app.timers.unregister(_load_icons)
     if _ICONS["coll"] is not None:
@@ -1337,6 +1505,9 @@ def unregister():
     _ICONS["queue"].clear()
     _ICONS["queued"].clear()
     _ICONS["failed"].clear()
+    if _SWATCHES["coll"] is not None:
+        bpy.utils.previews.remove(_SWATCHES["coll"])
+        _SWATCHES["coll"] = None
     del bpy.types.WindowManager.cs2studio_perfect_world
     del bpy.types.WindowManager.cs2studio_ui_items
     del bpy.types.WindowManager.cs2studio_ui

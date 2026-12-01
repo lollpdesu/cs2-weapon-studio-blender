@@ -108,8 +108,8 @@ def _bone_matrix(m):
     return Matrix(out.tolist())
 
 
-def _build_armature(context, coll, model, name):
-    """An armature with every bone of the model's skeleton in its bind pose."""
+def _build_armature(context, coll, model, name, skip=()):
+    """An armature with the bones of the model's skeleton in their bind pose, without those named in skip."""
     sk = model.info.get("m_modelSkeleton") or {}
     names = sk.get("m_boneName") or []
     parents = sk.get("m_nParent") or []
@@ -132,13 +132,15 @@ def _build_armature(context, coll, model, name):
     try:
         ebs = data.edit_bones
         for n in names:
+            if n in skip:
+                continue
             eb = ebs.new(n)
             eb.tail = (0.0, BONE_LENGTH, 0.0)
             eb.matrix = _bone_matrix(mats[n])
             eb.length = BONE_LENGTH
         for i, n in enumerate(names):
             p = parents[i] if i < len(parents) else -1
-            if 0 <= p < len(names):
+            if 0 <= p < len(names) and n in ebs and names[p] in ebs:
                 ebs[n].parent = ebs[names[p]]
                 ebs[n].use_connect = False
     finally:
@@ -149,6 +151,13 @@ def _build_armature(context, coll, model, name):
 
 def _skin(obj, arm, m):
     """Vertex groups from the mesh's bone indices / weights and an Armature modifier."""
+    weights(obj, arm, m)
+    mod = obj.modifiers.new("Armature", 'ARMATURE')
+    mod.object = arm
+
+
+def weights(obj, arm, m):
+    """Vertex groups from the mesh's bone indices / weights."""
     idx, w, names = m.get("bone_idx"), m.get("bone_w"), m.get("bone_names") or []
     if idx is None or not names:
         # no skinning data: the whole mesh follows the first bone
@@ -169,8 +178,14 @@ def _skin(obj, arm, m):
             for weight in np.unique(wc[sel]):
                 verts = np.nonzero(sel & (wc == weight))[0].tolist()
                 g.add(verts, float(weight), 'ADD')
-    mod = obj.modifiers.new("Armature", 'ARMATURE')
-    mod.object = arm
+
+
+def armature_of(weapon):
+    """The armature the weapon was imported with (it deforms the mesh and is its parent), or None."""
+    arm = weapon.parent
+    if arm is None or arm.type != 'ARMATURE':
+        return None
+    return arm if any(mod.type == 'ARMATURE' and mod.object == arm for mod in weapon.modifiers) else None
 
 
 def _to_bone(obj, arm, bone_name, att):
@@ -186,67 +201,121 @@ def _to_bone(obj, arm, bone_name, att):
     obj.matrix_basis = attachment_matrix(att)
 
 
-def import_weapon(context, game, key, legacy=False, stattrak=False, kills=0, nametag=False, text="",
-                  prefer_substrate=True, armature=False):
-    """Create the weapon (and optionally its StatTrak module, name tag and armature) in a new
-    collection at the 3D cursor. With an armature the weapon mesh is weighted to its bones and the
-    StatTrak / name tag hang on the bone of their attachment. Returns the weapon object."""
-    name = ws.display(key)
+def load_model(game, key):
+    """The weapon's model file, read."""
     path = cd.weapon_model_path(game, ws.folder(key))
     if not path:
-        raise RuntimeError("no model found for the %s" % name)
-    model = md.Model(game.read(path))
-    knife = ws.is_knife(key)
-    if knife or len(model.mesh_names) == 1:
-        # knives have a single model (stored as "body_legacy"); there is nothing to choose
-        mesh_name = model.mesh_names[0]
-        legacy = False
-    else:
-        mesh_name = "body_legacy" if legacy else "body_hd"
-        if mesh_name not in model.mesh_names:
-            raise RuntimeError("the %s has no %s model" % (name, "legacy" if legacy else "CS2"))
+        raise RuntimeError("no model found for the %s" % ws.display(key))
+    return md.Model(game.read(path))
+
+
+def body(model, key, legacy):
+    """(name of the embedded mesh, is it the legacy one). Knives and the Zeus have a single model."""
+    if ws.one_model(key) or len(model.mesh_names) == 1:
+        return model.mesh_names[0], False
+    name = "body_legacy" if legacy else "body_hd"
+    if name not in model.mesh_names:
+        raise RuntimeError("the %s has no %s model" % (ws.display(key), "legacy" if legacy else "CS2"))
+    return name, bool(legacy)
+
+
+def _stray(m):
+    """Triangles without area outside of the gun (the legacy M249 has one 20 cm above it)."""
+    corners = m["positions"][m["triangles"]]
+    flat = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1) < 3e-6
+    if not flat.any() or flat.all():
+        return np.zeros(len(flat), bool)
+    gun = corners[~flat].reshape(-1, 3)
+    return flat & ((corners < gun.min(0) - 0.01) | (corners > gun.max(0) + 0.01)).any((1, 2))
+
+
+def read_body(model, key, mesh_name):
+    """The embedded mesh `mesh_name`, without the weapon's loose reload parts and stray triangles."""
     m = model.mesh(mesh_name)
+    drop = _stray(m)
+    bones = [i for i, n in enumerate(m["bone_names"]) if n in ws.LOOSE_PARTS.get(key, ())]
+    if bones and m["bone_idx"] is not None:
+        loose = (m["bone_w"] * np.isin(m["bone_idx"], bones)).sum(1) > 0.5
+        drop |= loose[m["triangles"]].all(1)
+    if not drop.any():
+        return m
+    used, tri_material = np.unique(m["tri_material"][~drop], return_inverse=True)
+    return _unused_vertices_removed(dict(m, triangles=m["triangles"][~drop], tri_material=tri_material.reshape(-1),
+                                         materials=[m["materials"][k] for k in used]))
 
-    coll = bpy.data.collections.new(name)
-    context.collection.children.link(coll)
 
+def body_mesh(game, name, m, painted=False, prefer_substrate=True):
+    """The weapon's mesh with its materials. painted: the ones a skin will cover stay empty."""
+    from . import skin
     me = _build_mesh(name, m)
     for p in m["materials"]:
-        me.materials.append(mats.build(game, p, prefer_substrate=prefer_substrate))
-    weapon = bpy.data.objects.new(name, me)
-    coll.objects.link(weapon)
+        if painted and skin.paintable(game, p):
+            mat = bpy.data.materials.new(name)
+            mat["cs2_source"] = p
+            me.materials.append(mat)
+        else:
+            me.materials.append(mats.build(game, p, prefer_substrate=prefer_substrate))
+    return me
+
+
+def activate_largest(weapon, m):
+    """Make the material with the most faces the active one."""
     if len(m["materials"]) > 1:
         counts = np.bincount(m["tri_material"], minlength=len(m["materials"]))
         weapon.active_material_index = int(np.argmax(counts))
+
+
+def add_module(game, weapon, kind, kills=0, text="", model=None):
+    """Put the StatTrak module ('STATTRAK') or the name tag ('NAMETAG') on the weapon, at the weapon's attachment and on
+    its bone. Returns the object, or None if the weapon has no place for it."""
+    key = weapon["cs2_weapon"]
+    model = model or load_model(game, key)
+    att_name, att = _attachment(model, "stattrak" if kind == 'STATTRAK' else "nametag",
+                                bool(weapon.get("cs2_legacy_model")))
+    if att is None:
+        return None
+    coll = weapon.users_collection[0] if weapon.users_collection else bpy.context.scene.collection
+    if kind == 'STATTRAK':
+        obj = _stattrak(game, coll, weapon, att, kills, ws.display(key), ws.is_knife(key))
+    else:
+        obj = _nametag(game, coll, weapon, att, text, ws.display(key))
+    _to_bone(obj, armature_of(weapon), model.attachment_bones().get(att_name), att)
+    return obj
+
+
+def import_weapon(context, game, key, legacy=False, stattrak=False, kills=0, nametag=False, text="",
+                  prefer_substrate=True, armature=False, painted=False):
+    """Create the weapon (and optionally its StatTrak module, name tag and armature) in a new
+    collection at the 3D cursor. With an armature the weapon mesh is weighted to its bones and the
+    StatTrak / name tag hang on the bone of their attachment. painted: a skin follows, its materials stay empty
+    until then. Returns the weapon object."""
+    name = ws.display(key)
+    model = load_model(game, key)
+    mesh_name, legacy = body(model, key, legacy)
+    m = read_body(model, key, mesh_name)
+
+    coll = new_collection(context, name)
+    weapon = bpy.data.objects.new(name, body_mesh(game, name, m, painted, prefer_substrate))
+    coll.objects.link(weapon)
+    activate_largest(weapon, m)
     # recognised by the CS2 Weapon Sticker add-on
     weapon["cs2_weapon"] = key
-    weapon["cs2_legacy_model"] = bool(legacy)
+    weapon["cs2_legacy_model"] = legacy
     from . import weapon_layer
     weapon_layer.setup_gap_materials(weapon)       # invisible until stickers run across it
 
     created = [weapon]
-    arm = None
     if armature:
-        arm = _build_armature(context, coll, model, name + " Armature")
+        arm = _build_armature(context, coll, model, name + " Armature", ws.LOOSE_PARTS.get(key, ()))
         arm.location = context.scene.cursor.location
         weapon.parent = arm
         _skin(weapon, arm, m)
         created.insert(0, arm)
     else:
         weapon.location = context.scene.cursor.location
-
-    att_bones = model.attachment_bones() if arm is not None else {}
-    if stattrak:
-        att_name, att = _attachment(model, "stattrak", legacy)
-        if att is not None:
-            obj = _stattrak(game, coll, weapon, att, kills, name, knife)
-            _to_bone(obj, arm, att_bones.get(att_name), att)
-            created.append(obj)
-    if nametag:
-        att_name, att = _attachment(model, "nametag", legacy)
-        if att is not None:
-            obj = _nametag(game, coll, weapon, att, text, name)
-            _to_bone(obj, arm, att_bones.get(att_name), att)
+    for wanted, kind in ((stattrak, 'STATTRAK'), (nametag, 'NAMETAG')):
+        obj = add_module(game, weapon, kind, kills, text, model) if wanted else None
+        if obj is not None:
             created.append(obj)
 
     for o in context.selected_objects:
@@ -255,6 +324,15 @@ def import_weapon(context, game, key, legacy=False, stattrak=False, kills=0, nam
         o.select_set(True)
     context.view_layer.objects.active = weapon
     return weapon
+
+
+def new_collection(context, name):
+    """A new collection in the active one (in the scene's own one if that is hidden or left out of the view layer)."""
+    coll = bpy.data.collections.new(name)
+    lc = context.view_layer.active_layer_collection
+    usable = lc is not None and not lc.exclude and lc.is_visible and lc.collection.library is None
+    (lc.collection if usable else context.scene.collection).children.link(coll)
+    return coll
 
 
 def _module_object(coll, weapon, name, me, att):

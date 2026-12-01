@@ -111,10 +111,11 @@ def substrate_color(game, color_tex):
         return None
     if "_substrate_color" in color_tex:
         return color_tex
-    for pattern in (folder + "/*_substrate_color_*.vtex_c", folder + "/composite_inputs/*_substrate_color_*.vtex_c"):
-        hits = sorted(k for k, _d in game.vpk.glob(pattern))
-        if hits:
-            return hits[0][:-2]
+    # the part's own: a legacy AUG's scope must not take the rifle's
+    part = color_tex.rsplit("/", 1)[-1].split("_default_color")[0].split("_color")[0]
+    for k in cd.find_files(game, folder + "/*_substrate_color_*.vtex_c"):
+        if k.rsplit("/", 1)[-1].split("_substrate_color")[0] == part:
+            return k[:-2]
     return None
 
 
@@ -136,6 +137,8 @@ def build(game, vmat_path, name=None, prefer_substrate=True):
         return mat
     tex, ints, floats, vec = vm["textures"], vm["ints"], vm["floats"], vm["vectors"]
     uv = _uv(nt).outputs["UV"]
+    if "unlitgeneric" in vm["shader"] and ints.get("F_BLEND_MODE") == 2 and tex.get("g_tColor"):
+        return _additive(game, mat, nt, bsdf, vmat_path, tex["g_tColor"], uv)
     translucent = bool(ints.get("F_TRANSLUCENT") or ints.get("F_ALPHA_TEST"))
 
     # csgo_simple_liquid (liquid charms) names its textures g_tColorA / g_tNormalA
@@ -184,6 +187,44 @@ def build(game, vmat_path, name=None, prefer_substrate=True):
     if ints.get("F_SELF_ILLUM") and color_node is not None:
         _self_illum(nt, bsdf, color_node.outputs["Color"], floats, vec)
     add_ao(game, nt, tex.get("g_tAmbientOcclusion"), uv)
+    return mat
+
+
+def _additive(game, mat, nt, bsdf, vmat_path, color_path, uv):
+    """An unlit material the game adds to what is behind it: the Zeus' charge meter. Its texture has a column per
+    charge and a row per segment (alpha: lit or not); the material's expressions pick the column, here a full charge."""
+    from . import composite as cp
+    from . import vfx_expr
+    params = cp.material_params(game, vmat_path) or {}
+    full = {vfx_expr.name_hash(n): (1.0, 0.0, 0.0, 0.0) for n in ("$ent_ammo", "$taser_charge")}
+    params.update(vfx_expr.dynamic_params(cp.read_kv3(game, vmat_path) or {}, params, 0.0, full))
+    off, tint = params.get("g_vTexCoordOffset") or [0.0, 0.0], params.get("g_vColorTint") or [1.0, 1.0, 1.0]
+    out = next(n for n in nt.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+    nt.nodes.remove(bsdf)
+    move = nt.nodes.new("ShaderNodeVectorMath")
+    move.operation = 'ADD'
+    move.location = (-900, 300)
+    move.inputs[1].default_value = (off[0], -off[1], 0.0)
+    nt.links.new(uv, move.inputs[0])
+    col = _image_node(nt, tx.load_image(game, color_path, "rgba"), (-700, 300), move.outputs[0], "Color", 'EXTEND')
+    col.interpolation = 'Closest'
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.location = (0, 200)
+    tinted = nt.nodes.new("ShaderNodeVectorMath")
+    tinted.operation = 'MULTIPLY'
+    tinted.location = (-300, 300)
+    tinted.inputs[1].default_value = tuple(tint[:3])
+    clear = nt.nodes.new("ShaderNodeBsdfTransparent")
+    clear.location = (0, 0)
+    add = nt.nodes.new("ShaderNodeAddShader")
+    add.location = (300, 100)
+    nt.links.new(col.outputs["Color"], tinted.inputs[0])
+    nt.links.new(tinted.outputs[0], em.inputs["Color"])
+    nt.links.new(col.outputs["Alpha"], em.inputs["Strength"])
+    nt.links.new(em.outputs[0], add.inputs[0])
+    nt.links.new(clear.outputs[0], add.inputs[1])
+    nt.links.new(add.outputs[0], out.inputs["Surface"])
+    _set_blend(mat, 'BLEND')
     return mat
 
 

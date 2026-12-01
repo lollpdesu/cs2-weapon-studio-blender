@@ -73,6 +73,34 @@ class UniformRandomStream:
 
 # ====================================================================== reading
 
+class Params(dict):
+    """{name: value} whose names don't care about upper and lower case, like the engine's. The first spelling stays."""
+
+    def __init__(self, src=()):
+        super().__init__()
+        self._low = {}
+        self.update(src)
+
+    def _key(self, k):
+        return self._low.get(k.lower(), k)
+
+    def __setitem__(self, k, v):
+        super().__setitem__(self._low.setdefault(k.lower(), k), v)
+
+    def __getitem__(self, k):
+        return super().__getitem__(self._key(k))
+
+    def __contains__(self, k):
+        return super().__contains__(self._key(k))
+
+    def get(self, k, default=None):
+        return super().get(self._key(k), default)
+
+    def update(self, src=()):
+        for k, v in dict(src).items():
+            self[k] = v
+
+
 def _path(p):
     p = str(p or "")
     if p.startswith("resource_name:"):
@@ -165,7 +193,7 @@ class Container:
         self.material = _path(d.get("m_strSpecificContainerMaterial", ""))
         self.attr = d.get("m_strAttrName", "")
         self.attr_var = d.get("m_strAttrNameForVar", "")     # VARIABLE_FROM_TARGET_ATTR (gloves: left, seed_offset)
-        self.vars = {}
+        self.vars = Params()
         for v in d.get("m_vecLooseVariables") or []:
             lv = LooseVar(v)
             if lv.name:
@@ -219,6 +247,24 @@ class CompositeMaterial:
         cm.filters += list(proc.get("m_vecMatchFilters") or [])
         return cm
 
+    def matches(self, target):
+        """Is the finish meant for this weapon material (a material_params dict)? Many of the legacy SSG 08's finishes
+        leave the scope's material out."""
+        attrs, path = target.get("__attrs__") or {}, target.get("__path__") or ""
+        for f in self.filters:
+            kind, what = f.get("m_nCompositeMaterialMatchFilterType", ""), f.get("m_strMatchFilter", "")
+            if kind == "MATCH_FILTER_MATERIAL_ATTRIBUTE_EXISTS":
+                hit = what in attrs
+            elif kind == "MATCH_FILTER_MATERIAL_ATTRIBUTE_EQUALS":
+                hit = what in attrs and str(attrs[what]) == str(f.get("m_strMatchValue", ""))
+            elif kind == "MATCH_FILTER_MATERIAL_NAME_SUBSTR":
+                hit = what in path
+            else:
+                continue
+            if hit != bool(f.get("m_bPassWhenTrue", True)):
+                return False
+        return True
+
 
 # ====================================================================== evaluation
 
@@ -238,7 +284,7 @@ class Evaluation:
 
     def __init__(self):
         self.passes = {}          # target param ("g_tColor", "g_tMetalness") -> {param: value}
-        self.target = {}          # values copied onto the weapon material (g_tNormal, g_flPearlescentScale ...)
+        self.target = Params()    # values copied onto the weapon material (g_tNormal, g_flPearlescentScale ...)
         self.rolled = {}          # "container.var" -> rolled value (for display / debugging)
 
     @property
@@ -261,7 +307,11 @@ class Evaluator:
         self.values = {}                      # alias -> {name: value}
         self.loose = {}                       # alias -> {name: LooseVar}
         for alias, c in self.cm.containers.items():
-            self.values[alias] = self._container_values(c)
+            self.values[alias] = Params(self._container_values(c))
+        # what the target material's own attributes say (gloves: "left", "seed_offset")
+        self.target_vars = {k: v for alias, c in self.cm.containers.items()
+                            if c.source == "CONTAINER_SOURCE_TYPE_VARIABLE_FROM_TARGET_ATTR"
+                            for k, v in self.values[alias].items()}
 
     def _container_values(self, c):
         s = c.source
@@ -309,6 +359,9 @@ class Evaluator:
             if kind == "COMP_MAT_MUTATOR_CONDITION_INPUT_CONTAINER_VALUE_EQUALS":
                 want = c.get("m_strMutatorConditionContainerVarValue", "")
                 if v is None:
+                    # "instance_params.seed_offset" in glove finishes: the container has none, the hand's attribute counts
+                    v = self.target_vars.get(name)
+                if v is None:
                     res = False
                 elif isinstance(v, (int, float)) and not isinstance(v, bool):
                     try:
@@ -344,8 +397,9 @@ class Evaluator:
             elif t == "COMP_MAT_PROPERTY_MUTATOR_RANDOM_ROLL_INPUT_VARIABLES":
                 self._roll(m, ev)
             elif t == "COMP_MAT_PROPERTY_MUTATOR_GENERATE_TEXTURE":
-                params = {k: v for k, v in self.values.get(m.get("m_strGenerateTexture_InitialContainer", ""), {}).items()
-                          if not k.startswith("__")}
+                params = Params({k: v for k, v in
+                                 self.values.get(m.get("m_strGenerateTexture_InitialContainer", ""), {}).items()
+                                 if not k.startswith("__")})
                 self._run_list(m.get("m_vecTexGenInstructions") or [], ev, params)
                 ev.passes[m.get("m_strGenerateTexture_TargetParam", "")] = params
             elif t == "COMP_MAT_PROPERTY_MUTATOR_COPY_MATCHING_KEYS":

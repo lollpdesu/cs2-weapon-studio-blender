@@ -1,13 +1,13 @@
 schema_version = "1.0.0"
 
 id = "cs2_weapon_studio"
-version = "1.1.0"
+version = "1.2.0"
 name = "CS2 Weapon Studio"
 tagline = "CS2 weapons, skins, gloves, stickers and charms"
 maintainer = "Lollp"
 type = "add-on"
 
-blender_version_min = "4.2.0"
+blender_version_min = "5.3.0"
 
 license = ["SPDX:MIT"]
 copyright = [

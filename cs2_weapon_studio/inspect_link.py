@@ -12,6 +12,7 @@ item on Valve's servers and carry no data, so they can't be read offline.
 
 import re
 import struct
+import urllib.parse
 import zlib
 
 # CEconItemPreviewDataBlock / Sticker field numbers
@@ -64,13 +65,15 @@ def _fields(d):
 
 def extract_hex(text):
     """The hex item data from anything the user pastes (console command, steam:// URL, bare hex)."""
-    t = (text or "").strip().replace("%20", " ")
-    m = re.search(r"csgo_econ_action_preview\s+([0-9A-Fa-f]+)\b", t)
+    t = (text or "").strip()
+    for _ in range(3):                       # some sites encode the link more than once (%2520)
+        t = urllib.parse.unquote(t)
+    m = re.search(r"csgo_econ_action_preview[\s+]+([0-9A-Fa-f]+)\b", t)
     if m:
         return m.group(1)
     if re.fullmatch(r"[0-9A-Fa-f]{20,}", t):
         return t
-    if re.search(r"csgo_econ_action_preview\s*[SM]\d+A\d+D\d+", t) or re.search(r"\b[SM]\d{5,}A\d+D\d+\b", t):
+    if re.search(r"csgo_econ_action_preview[\s+]*[SM]\d+A\d+D\d+", t) or re.search(r"\b[SM]\d{5,}A\d+D\d+\b", t):
         raise LinkError("This is an old-style inspect link (S…A…D…). It only points at the item on Valve's "
                         "servers and contains no sticker data. Use a console link with a long hex code")
     raise LinkError("No console link found. Paste the whole 'csgo_econ_action_preview …' line")

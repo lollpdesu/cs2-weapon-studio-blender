@@ -37,6 +37,7 @@ WEAPONS = {
     'scar20': ('SCAR-20', 'scar20'),
     'sg556': ('SG 553', 'sg556'),
     'ssg08': ('SSG 08', 'ssg08'),
+    'taser': ('Zeus x27', 'taser'),
     'tec9': ('Tec-9', 'tec9'),
     'ump45': ('UMP-45', 'ump45'),
     'usp_silencer': ('USP-S', 'usp_silencer'),

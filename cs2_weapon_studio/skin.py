@@ -10,12 +10,12 @@ The wear is a live input of the skin group. The seed changes texture coordinate 
 set_seed() updates them in place (skins whose seed also rolls other values are rebuilt).
 """
 
-import math
 import os
 
 import bpy
 
 from . import composite as cp
+from . import cs2data as cd
 from . import materials as mats
 from . import skin_nodes as sn
 from . import textures as tx
@@ -35,11 +35,11 @@ def composite_path(game, kit_name, kit_path=""):
         p = kit_path if kit_path.endswith("_c") else kit_path + "_c"
         if game.exists(p):
             return kit_path
-    key = id(game)
+    key = (game.vpk_file, os.path.getmtime(game.vpk_file))
     names = _KIT_PATHS.get(key)
     if names is None:
         names = {}
-        for k, _d in game.vpk.glob("weapons/paints/*.vcompmat_c"):
+        for k in cd.find_files(game, "weapons/paints/*.vcompmat_c"):
             base = k.rsplit("/", 1)[-1][:-len(".vcompmat_c")]
             if not base.startswith("_"):
                 names.setdefault(base.lower(), k[:-2])
@@ -100,12 +100,7 @@ def _needs_rebuild(ev):
 def _skin_group(game, ev, name, target_params):
     remap = (target_params or {}).get("g_vMetalnessRemapRange")
     remap = (remap[0], remap[1]) if isinstance(remap, list) else (0.0, 1.0)
-    # legacy weapons' packed CS:GO masks (not a skin's own paint-by-number masks) need special handling
-    ci = getattr(ev, "composite_inputs", {}) or {}
-    legacy_masks = (not ci.get("F_SEPARATE_CHANNEL_INPUTS")) and bool(ci.get("g_tMasks"))         and ev.color.get("g_tMasks") == ci.get("g_tMasks")
-    color = dict(ev.color, __legacy_masks__=legacy_masks)
-    metal = dict(ev.metal, __legacy_masks__=legacy_masks)
-    g = sn.build_skin_group(name, color, metal, _loader(game), _linear_colors(ev.color), remap)
+    g = sn.build_skin_group(name, ev.color, ev.metal, _loader(game), _linear_colors(ev.color), remap)
     set_transforms(g, ev.color)
     return g
 
@@ -254,28 +249,42 @@ def wear_range(game, compmat_path, kit_range=(0.0, 1.0)):
     return lo, hi
 
 
-def apply_skin(game, obj, compmat_path, seed, wear, skin_name="", kit_range=(0.0, 1.0)):
-    """Replace the paintable materials of weapon object `obj` with skin materials. Returns the count."""
+def apply_skin(game, obj, compmat_path, seed, wear, skin_name="", kit_range=(0.0, 1.0), clamp=True):
+    """Replace the paintable materials of weapon object `obj` with skin materials (the ones the finish leaves out with
+    their own look). Returns the replaced ones. clamp: keep the wear inside the skin's float cap."""
+    finish = cp.CompositeMaterial.load(game, compmat_path)
     lo, hi = wear_range(game, compmat_path, kit_range)
-    wear = min(max(float(wear), lo), hi)
-    count = 0
+    asked = float(wear)
+    if clamp:
+        wear = min(max(asked, lo), hi)
+    replaced = []
     for slot in obj.material_slots:
         old = slot.material
         src = old.get("cs2_source") if old is not None else None
         if not paintable(game, src):
             continue
-        label = "%s | %s" % (obj.name.split(" | ")[0], skin_name) if skin_name else obj.name
-        slot.material = build_material(game, src, compmat_path, seed, wear, label)
-        if old is not None and old.users == 0:
-            bpy.data.materials.remove(old)
-        count += 1
+        if finish.matches(cp.material_params(game, src)):
+            label = "%s | %s" % (obj.name.split(" | ")[0], skin_name) if skin_name else obj.name
+            slot.material = build_material(game, src, compmat_path, seed, wear, label)
+        else:
+            slot.material = mats.build(game, src, prefer_substrate=False)
+        replaced.append(old)
     obj["cs2_skin_compmat"] = compmat_path
     obj["cs2_skin_name"] = skin_name
     obj["cs2_skin_seed"] = int(seed)
     obj["cs2_skin_wear"] = float(wear)
     obj["cs2_wear_min"] = lo
     obj["cs2_wear_max"] = hi
-    return count
+    remember_wear(obj, asked)
+    return replaced
+
+
+def remember_wear(obj, asked):
+    """The wear that was asked for, when the finish's float cap moved it: the next finish (replace.py) gets it again."""
+    if abs(asked - float(obj["cs2_skin_wear"])) > 1e-6:
+        obj["cs2_wear_wanted"] = asked
+    elif obj.get("cs2_wear_wanted") is not None:
+        del obj["cs2_wear_wanted"]
 
 
 def skin_materials(obj):

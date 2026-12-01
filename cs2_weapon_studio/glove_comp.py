@@ -77,18 +77,23 @@ def _load(game, path, cache):
 def sample(tex, u, v):
     """Bilinear, wrapping (the shader's trilinear wrap sampler without mips)."""
     h, w = tex.shape[:2]
+    flat = tex.reshape(-1, tex.shape[2])
     x = u * w - 0.5
     y = v * h - 0.5
     x0 = np.floor(x)
     y0 = np.floor(y)
     fx = (x - x0)[..., None]
     fy = (y - y0)[..., None]
-    x0 = x0.astype(np.int64) % w
-    y0 = y0.astype(np.int64) % h
-    x1 = (x0 + 1) % w
-    y1 = (y0 + 1) % h
-    top = tex[y0, x0] * (1 - fx) + tex[y0, x1] * fx
-    bot = tex[y1, x0] * (1 - fx) + tex[y1, x1] * fx
+    x0 = x0.astype(np.int32) % w
+    y0 = y0.astype(np.int32) % h
+    x1 = x0 + 1
+    x1[x1 == w] = 0
+    y1 = y0 + 1
+    y1[y1 == h] = 0
+    y0 *= w
+    y1 *= w
+    top = flat.take(y0 + x0, 0) * (1 - fx) + flat.take(y0 + x1, 0) * fx
+    bot = flat.take(y1 + x0, 0) * (1 - fx) + flat.take(y1 + x1, 0) * fx
     return top * (1 - fy) + bot * fy
 
 
@@ -143,10 +148,9 @@ def hemi_decode(r, g):
     return normalize(np.stack([x, y, (1.0 - np.abs(x)) - np.abs(y)], -1))
 
 
-def _diff(a, axis):
-    """dFdx / dFdy over the composited texels (forward differences), always over 1/1024 of the sheet so the worn
-    edges look the same at every bake resolution."""
-    n = a.shape[axis]
+def _diff(a, axis, n):
+    """dFdx / dFdy over the composited texels (forward differences), always over 1/1024 of the sheet (n texels) so the
+    worn edges look the same at every bake resolution."""
     k = max(1, n // 1024)
     a = np.moveaxis(a, axis, 0)
     d = np.zeros_like(a)
@@ -157,12 +161,12 @@ def _diff(a, axis):
     return np.moveaxis(d, 0, axis)
 
 
-def ddx(a):
-    return _diff(a, 1)
+def ddx(a, n):
+    return _diff(a, 1, n)
 
 
-def ddy(a):
-    return _diff(a, 0)
+def ddy(a, n):
+    return _diff(a, 0, n)
 
 
 def _resaturate(base, direction_src, lum_of, amount):
@@ -182,17 +186,22 @@ def _resaturate(base, direction_src, lum_of, amount):
 
 # ---------------------------------------------------------------------- the pass
 
-def composite(game, vmat, wear=0.1, size=None, overrides=None, cache=None):
-    """All outputs of the glove pass for one finish. Returns a dict of arrays (top row first)."""
-    P, mat = params(game, vmat, wear, overrides)
+def composite(game, vmat, wear=0.1, size=None, overrides=None, cache=None, rows=None, prep=None):
+    """All outputs of the glove pass for one finish. Returns a dict of arrays (top row first).
+    rows: only these rows (first, end) of the sheet; prep: params() computed before. The textures are read into
+    `cache` on the first call, so further calls can run in threads."""
+    P, mat = prep or params(game, vmat, wear, overrides)
     f = lambda n: float(P.get(n, (0.0,) * 4)[0])
     vec = lambda n, k=4: np.array(P.get(n, (0.0,) * 4)[:k], np.float32)
     T = {k: v for k, v in mat.items() if isinstance(v, str) and k.startswith("g_t")}
     cache = {} if cache is None else cache
     mask_tex = _load(game, T["g_tLayerMask"], cache)
     H = W = int(size or mask_tex.shape[0])
-    u = ((np.arange(W, dtype=np.float32) + 0.5) / W)[None, :].repeat(H, 0)
-    v = ((np.arange(H, dtype=np.float32) + 0.5) / H)[:, None].repeat(W, 1)
+    r0, r1 = rows or (0, H)
+    last = min(H, r1 + max(1, H // 1024) + 1) if r1 < H else H      # a few rows more for the derivatives
+    Hb = last - r0
+    u = ((np.arange(W, dtype=np.float32) + 0.5) / W)[None, :].repeat(Hb, 0)
+    v = ((np.arange(r0, last, dtype=np.float32) + 0.5) / H)[:, None].repeat(W, 1)
 
     m = sample(mask_tex, u, v)
     a, b, c = m[..., 0], m[..., 1], m[..., 2]
@@ -252,7 +261,7 @@ def composite(game, vmat, wear=0.1, size=None, overrides=None, cache=None):
 
     # colour index: 8 bins of the mask's alpha, blurred over 9 point taps
     mask_a = mask_tex[..., 3]
-    cw = np.zeros((8, H, W), np.float32)
+    cw = np.zeros((8, Hb, W), np.float32)
     blur = f("g_fColorMaskBlur")
     for ox, oy, wgt in BLUR_TAPS:
         aa = sample_point(mask_tex[..., 3:4], u + ox * TEXEL * blur, v + oy * TEXEL * blur)[..., 0]
@@ -267,7 +276,7 @@ def composite(game, vmat, wear=0.1, size=None, overrides=None, cache=None):
     thick_p = f("g_fPaintThickness")
     if pattern_on:
         rep = int(round(f("g_nPatternReplaceIndex")))
-        pw = np.ones((H, W), np.float32) if mode in (1, 3) else cw[min(max(rep, 0), 7)]
+        pw = np.ones((Hb, W), np.float32) if mode in (1, 3) else cw[min(max(rep, 0), 7)]
         ptex = _load(game, T["g_tPattern"], cache)
         pat = sample(ptex, pu, pv)
         pR, pG, pB = pat[..., 0], pat[..., 1], pat[..., 2]
@@ -280,7 +289,7 @@ def composite(game, vmat, wear=0.1, size=None, overrides=None, cache=None):
                         * mix(np.power(1.0 - pb[..., 2], sp), 1.0, pB))
                 shadow = np.power(np.maximum(mix(1.0, prod, pw), 0.0), 0.2)
             else:
-                shadow = np.ones((H, W), np.float32)
+                shadow = np.ones((Hb, W), np.float32)
             paint = sat(s) * pw * sat(thick_p - d_z * wearp ** 4)
             paint2 = paint * min(1.0, thick_p)
             sA2 = sA - paint2 * f("g_fPaintDurability")
@@ -293,15 +302,15 @@ def composite(game, vmat, wear=0.1, size=None, overrides=None, cache=None):
             rough2 = rough_d * mix(1.0, f("g_fPatternRoughnessBrightness"), paint2)
         else:
             sA2, dy2, nd2 = sA, d_y, nd
-            thick = np.ones((H, W), np.float32)
-            shadow = np.ones((H, W), np.float32)
+            thick = np.ones((Hb, W), np.float32)
+            shadow = np.ones((Hb, W), np.float32)
             pcol = pat[..., :3]
             rough2 = rough_d
         metal = mix(metal_d, f("g_fPatternMetalness"), pw)
     else:
         metal, sA2, dy2, nd2 = metal_d, sA, d_y, nd
-        pw = thick = shadow = np.ones((H, W), np.float32)
-        pcol = np.zeros((H, W, 3), np.float32)
+        pw = thick = shadow = np.ones((Hb, W), np.float32)
+        pcol = np.zeros((Hb, W, 3), np.float32)
         rough2 = rough_d
 
     tint_srgb = np.einsum("khw,kc->hwc", cw, tints)
@@ -322,7 +331,7 @@ def composite(game, vmat, wear=0.1, size=None, overrides=None, cache=None):
     q1 = dy2 * curv
     q2 = d_x * curv
     q3 = sR + sG + sB
-    q1x, q1y, q2x, q2y, q3x, q3y = ddx(q1), ddy(q1), ddx(q2), ddy(q2), ddx(q3), ddy(q3)
+    q1x, q1y, q2x, q2y, q3x, q3y = ddx(q1, W), ddy(q1, H), ddx(q2, W), ddy(q2, H), ddx(q3, W), ddy(q3, H)
     a18 = np.maximum(albedo0, albedo0 * (1.0 + curv * 0.5)[..., None])
     edge1 = (1.0 - np.abs(q1x)) * (1.0 - np.abs(q1y)) * sat(np.abs(q1x) + np.abs(q1y))
     edge2 = (1.0 - np.abs(q2x)) * (1.0 - np.abs(q2y)) * sat(np.abs(q2x) + np.abs(q2y))
@@ -359,8 +368,8 @@ def composite(game, vmat, wear=0.1, size=None, overrides=None, cache=None):
     c17 = sat(mix(mix(h1, h2, sat(g8 * noise[..., 0])[..., None]), c12, sat(noise[..., 2] * (0.5 + g8 * 0.5))[..., None]))
 
     # worn edges: where the damage changes over four nearby grunge taps
-    acc = np.zeros((H, W, 2), np.float32)
-    sumabs = np.zeros((H, W), np.float32)
+    acc = np.zeros((Hb, W, 2), np.float32)
+    sumabs = np.zeros((Hb, W), np.float32)
     for cx, cy in CORNERS:
         k = TEXEL * edge_w * (1.0 + thick)
         gw = Ltex("g_tGrunge", gu + cx * k, gv + cy * k)[..., 3]
@@ -372,7 +381,7 @@ def composite(game, vmat, wear=0.1, size=None, overrides=None, cache=None):
     off = acc * (edge_w * 0.25)[..., None]
     if pattern_on and mode < 2:
         tt = TEXEL * thick_p * (1.0 - edge)
-        pacc = np.zeros((H, W, 2), np.float32)
+        pacc = np.zeros((Hb, W, 2), np.float32)
         ptex = _load(game, T["g_tPattern"], cache)
         for cx, cy in CORNERS:
             ps = sample(ptex, pu + cx * tt * 2.0, pv + cy * tt * 2.0)
@@ -411,7 +420,8 @@ def composite(game, vmat, wear=0.1, size=None, overrides=None, cache=None):
                  sat(np.power(np.maximum(c17.max(-1), 0.0), levels[..., 1])))
     albedo = mix(c17, n79 * target[..., None] / n79.max(-1, keepdims=True), wearp)
     ao = sG * np.power(np.maximum(n24[..., 2], 0.0), 0.2) * (1.0 - sumabs * 0.05) * mix(shadow, 1.0, dmg)
-    return {"albedo": albedo.astype(np.float32), "normal": normal.astype(np.float32),
-            "rough": sat(rough).astype(np.float32), "metal": sat(metal_f).astype(np.float32),
-            "cloth": sat(cloth).astype(np.float32), "ao": sat(ao).astype(np.float32),
+    s_ = slice(0, r1 - r0)
+    return {"albedo": albedo[s_].astype(np.float32), "normal": normal[s_].astype(np.float32),
+            "rough": sat(rough[s_]).astype(np.float32), "metal": sat(metal_f[s_]).astype(np.float32),
+            "cloth": sat(cloth[s_]).astype(np.float32), "ao": sat(ao[s_]).astype(np.float32),
             "sheen": f("g_flSheenScale")}

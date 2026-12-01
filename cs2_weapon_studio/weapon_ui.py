@@ -6,6 +6,7 @@ import bpy.utils.previews
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
+from . import anim
 from . import browser as br
 from . import cs2data as cd
 from . import weapon_list as wl
@@ -123,8 +124,8 @@ class CS2STUDIO_OT_spawn_weapon(Operator):
         layout.template_icon_view(self, "weapon", show_labels=True, scale=6.0, scale_popup=5.0)
         if self.weapon in wl.WEAPONS:
             layout.label(text=wl.display(self.weapon))
-        if not (self.weapon in wl.WEAPONS and wl.is_knife(self.weapon)):
-            layout.row().prop(self, "model", expand=True)      # knives have one model only
+        if not (self.weapon in wl.WEAPONS and wl.one_model(self.weapon)):
+            layout.row().prop(self, "model", expand=True)
         row = layout.row(align=True)
         row.prop(self, "stattrak")
         sub = row.row(align=True)
@@ -252,7 +253,8 @@ class CS2STUDIO_OT_add_charm(Operator):
 
     @classmethod
     def poll(cls, context):
-        return context.mode == 'OBJECT' and _weapon_of(context.active_object) is not None
+        from . import charms
+        return context.mode == 'OBJECT' and charms.takes_charm(_weapon_of(context.active_object))
 
     def invoke(self, context, event):
         context.window_manager.invoke_search_popup(self)
@@ -290,17 +292,32 @@ def _skin_wear_get(self):
 
 def _skin_wear_set(self, value):
     """The wear can't leave the skin's float cap (e.g. 0.06 - 0.80 for Ultraviolet, 0 - 0.08 for Doppler)."""
-    from . import skin
+    from . import anim, own, skin
     value = min(max(float(value), 0.0), 1.0)
     if not self.cs2studio_float_unlocked:
         value = min(max(value, float(self.get("cs2_wear_min", 0.0))), float(self.get("cs2_wear_max", 1.0)))
+    if self.get("cs2_glove") and anim.evaluating(self):
+        return                              # gloves are baked: no keyframes
     self["cs2_skin_wear"] = value
+    if not self.get("cs2_glove") and anim.postponed(self, "wear", "cs2studio_wear", value):
+        return
+    skin.remember_wear(self, value)
     if self.get("cs2_glove"):
         # gloves bake their maps again: once the value stops changing
         from . import gloves
         gloves.request_bake(self.name)
         return
-    skin.set_wear(self, value)
+    _show_wear(self, value)
+
+
+@anim.handles("wear")
+def _show_wear(obj, value):
+    from . import own, skin
+    if obj.get("cs2_skin_compmat"):
+        if abs(float(obj.get("cs2_skin_wear", -1.0)) - value) > 1e-7:
+            obj["cs2_skin_wear"] = value
+        own.make_own(obj)
+        skin.set_wear(obj, value)
 
 
 def _float_lock_update(self, context):
@@ -314,18 +331,54 @@ def _skin_seed_get(self):
 
 
 def _skin_seed_set(self, value):
-    from . import skin
+    from . import anim
+    if self.get("cs2_glove") and anim.evaluating(self):
+        return
+    same = int(self.get("cs2_skin_seed", -1)) == int(value)
     self["cs2_skin_seed"] = int(value)
+    if not self.get("cs2_glove") and (same and anim.evaluating(self)
+                                      or anim.postponed(self, "pattern", "cs2studio_seed", int(value))):
+        return
     if self.get("cs2_glove"):
         if self.get("cs2_glove_seeded"):
             from . import gloves
             gloves.request_bake(self.name)
         return
     try:
-        # the weapon's own files: Perfect World or not, as it was imported
-        skin.set_seed(open_game(perfect_world=bool(self.get("cs2_perfect_world", False))), self, int(value))
+        _show_pattern(self, int(value))
     except Exception as e:
         print("CS2 skin: seed change failed:", e)
+
+
+@anim.handles("pattern")
+def _show_pattern(obj, value):
+    from . import own, skin
+    if obj.get("cs2_skin_compmat"):
+        if int(obj.get("cs2_skin_seed", -1)) != value:
+            obj["cs2_skin_seed"] = value
+        own.make_own(obj)
+        # the weapon's own files: Perfect World or not, as it was imported
+        skin.set_seed(open_game(perfect_world=bool(obj.get("cs2_perfect_world", False))), obj, value)
+
+
+def _scrape_node(weapon):
+    """The sticker on the browser's active tile."""
+    from . import studio_browser
+    active = bpy.context.window_manager.cs2studio_ui_items.active
+    return studio_browser.sticker_slots(weapon).get(int(active)) if active.isdigit() else None
+
+
+def _scrape_get(self):
+    node = _scrape_node(self)
+    return float(node.inputs["Wear"].default_value) if node is not None else 0.0
+
+
+def _scrape_set(self, value):
+    from . import own
+    own.make_own(self)
+    node = _scrape_node(self)
+    if node is not None:
+        node.inputs["Wear"].default_value = float(value)
 
 
 def _glove_res_get(self):
@@ -345,7 +398,7 @@ def _pw_get(self):
 
 def _pw_set(self, value):
     """Switch the weapon's skin between its normal and its Perfect World files."""
-    from . import skin
+    from . import own, skin
     value = bool(value)
     if value == bool(self.get("cs2_perfect_world", False)):
         return
@@ -356,23 +409,42 @@ def _pw_set(self, value):
         return
     if not self.get("cs2_skin_compmat"):
         return
+    own.make_own(self)
     try:
         skin.set_seed(open_game(perfect_world=value), self, int(self.get("cs2_skin_seed", 0)), rebuild=True)
     except Exception as e:
         print("CS2 skin: Perfect World switch failed:", e)
 
 
-def _kills_update(self, context):
+def _kills_get(self):
+    return int(self.get("kills", 0))
+
+
+def _kills_set(self, value):
+    from . import anim
+    self["kills"] = int(value)
+    if not anim.postponed(self.id_data, "kills", "cs2studio_module.kills", int(value)):
+        _show_kills(self.id_data, int(value))
+
+
+@anim.handles("kills")
+def _show_kills(obj, value):
     from . import materials as mats
-    obj = self.id_data
+    from . import own
+    mod = obj.cs2studio_module
+    if int(mod.get("kills", 0)) != value:
+        mod["kills"] = value
+    own.make_own(obj)
     for slot in obj.material_slots:
         if slot.material is not None and slot.material.get("cs2_stattrak"):
-            mats.set_kills(slot.material, self.kills)
+            mats.set_kills(slot.material, value)
 
 
 def _text_update(self, context):
     from . import materials as mats
+    from . import own
     obj = self.id_data
+    own.make_own(obj)
     for slot in obj.material_slots:
         if slot.material is not None and slot.material.get("cs2_nametag"):
             mats.set_nametag_text(slot.material, self.text)
@@ -381,7 +453,7 @@ def _text_update(self, context):
 class CS2STUDIO_ModuleProps(PropertyGroup):
     kind: EnumProperty(items=[('NONE', "None", ""), ('STATTRAK', "StatTrak", ""), ('NAMETAG', "Name Tag", "")],
                        default='NONE')
-    kills: IntProperty(name="Kills", min=0, max=999999, update=_kills_update,
+    kills: IntProperty(name="Kills", min=0, max=999999, get=_kills_get, set=_kills_set,
                        description="The number shown on the StatTrak display")
     text: StringProperty(name="Name Tag", maxlen=20, update=_text_update, description="The name tag's text")
 
@@ -416,6 +488,77 @@ def _charms(weapon):
     return [ch for ch in weapon.children if ch.type == 'ARMATURE' and ch.get("cs2_charm")]
 
 
+MODULES = {'STATTRAK': "StatTrak™", 'NAMETAG': "Name Tag"}
+
+
+class CS2STUDIO_OT_toggle_module(Operator):
+    bl_idname = "cs2studio.toggle_module"
+    bl_label = "StatTrak / Name Tag"
+    bl_options = {'REGISTER', 'UNDO', 'INTERNAL'}
+
+    kind: EnumProperty(items=[(k, v, "") for k, v in MODULES.items()])
+
+    @classmethod
+    def description(cls, context, props):
+        what = "StatTrak module" if props.kind == 'STATTRAK' else "name tag"
+        weapon = _weapon_of(context.active_object)
+        if weapon is not None and _module(weapon, props.kind) is not None:
+            return "Take the %s off the selected weapon" % what
+        return "Put a %s on the selected weapon" % what
+
+    def execute(self, context):
+        from . import importer, own, replace
+        weapon = _weapon_of(context.active_object)
+        if weapon is None or weapon.get("cs2_weapon") not in wl.WEAPONS or weapon.library is not None:
+            return {'CANCELLED'}
+        ui = context.window_manager.cs2studio_ui
+        own.object_mode(context)
+        mod = _module(weapon, self.kind)
+        try:
+            if mod is None:
+                # the number and the text it had before, else the ones of New Imports
+                obj = importer.add_module(open_game(context), weapon, self.kind,
+                                          int(weapon.get("cs2_kills", ui.kills)),
+                                          weapon.get("cs2_nametag_text", ui.nametag_text))
+                if obj is None:
+                    return {'CANCELLED'}
+            else:
+                obj, me = mod.id_data, mod.id_data.data
+                if self.kind == 'STATTRAK':
+                    weapon["cs2_kills"] = mod.kills
+                else:
+                    weapon["cs2_nametag_text"] = mod.text
+                if context.active_object == obj:
+                    weapon.select_set(True)
+                    context.view_layer.objects.active = weapon
+                used = [m for m in me.materials if m is not None]
+                bpy.data.objects.remove(obj)
+                if not me.users:
+                    bpy.data.meshes.remove(me)
+                own.remove_unused(used)
+            replace.retitle(br.load_index(context), weapon, int(weapon.get("cs2_paintindex", 0)))
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            self.report({'ERROR'}, "%s failed: %s" % (MODULES[self.kind], e))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+def module_fields(row, weapon, ui):
+    """[StatTrak] kills  [Name Tag] text: the buttons add or remove the parts of the selected weapon. Without a weapon
+    (or a part) the fields show what New Imports would give it."""
+    for kind, prop, fallback in (('STATTRAK', "kills", "kills"), ('NAMETAG', "text", "nametag_text")):
+        mod = _module(weapon, kind) if weapon is not None else None
+        sub = row.row(align=True)
+        btn = sub.row(align=True)
+        btn.enabled = weapon is not None
+        btn.operator(CS2STUDIO_OT_toggle_module.bl_idname, text=MODULES[kind], depress=mod is not None).kind = kind
+        field = sub.row(align=True)
+        field.enabled = mod is not None
+        field.prop(mod or ui, prop if mod is not None else fallback, text="")
+
+
 class CS2STUDIO_PT_weapons(Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
@@ -425,6 +568,7 @@ class CS2STUDIO_PT_weapons(Panel):
     bl_order = 0
 
     def draw(self, context):
+        from . import charms
         layout = self.layout
         p = br.prefs(context)
         if not cd.vpk_path_for(p.cs2_path if p else ""):
@@ -437,7 +581,8 @@ class CS2STUDIO_PT_weapons(Panel):
             return
         row = layout.row()
         row.scale_y = 1.6
-        row.operator("cs2studio.open_studio", icon='WORKSPACE')
+        here = context.workspace is not None and context.workspace.get("cs2_studio") is not None
+        row.operator("cs2studio.open_studio", icon='WORKSPACE', text="Reset Layout" if here else "Open CS2 Studio")
         layout.operator(CS2STUDIO_OT_spawn_weapon.bl_idname, icon='IMPORT')
         st = context.window_manager.cs2studio_weapons
         box = layout.box()
@@ -464,11 +609,11 @@ class CS2STUDIO_PT_weapons(Panel):
         col = box.column(align=True)
         if weapon.get("cs2_glove"):
             row = col.row(align=True)
-            row.prop(weapon, "cs2studio_wear", slider=True)
+            row.prop(weapon, "cs2studio_glove_wear", slider=True)
             row.prop(weapon, "cs2studio_float_unlocked", text="",
                      icon='UNLOCKED' if weapon.cs2studio_float_unlocked else 'LOCKED')
             if weapon.get("cs2_glove_seeded"):
-                col.prop(weapon, "cs2studio_seed")
+                col.prop(weapon, "cs2studio_glove_seed")
             col.row(align=True).prop(weapon, "cs2studio_glove_res", expand=True)
             return
         if weapon.get("cs2_skin_compmat"):
@@ -477,13 +622,11 @@ class CS2STUDIO_PT_weapons(Panel):
             row.prop(weapon, "cs2studio_float_unlocked", text="",
                      icon='UNLOCKED' if weapon.cs2studio_float_unlocked else 'LOCKED')
             col.prop(weapon, "cs2studio_seed")
-        mod = _module(weapon, 'STATTRAK')
-        if mod is not None:
-            col.prop(mod, "kills")
-        mod = _module(weapon, 'NAMETAG')
-        if mod is not None:
-            col.prop(mod, "text")
-        box.operator(CS2STUDIO_OT_add_charm.bl_idname, icon='LINKED')
+        if weapon.get("cs2_weapon") in wl.WEAPONS:
+            ui = context.window_manager.cs2studio_ui
+            module_fields(box.column(align=True), weapon, ui)
+        if charms.takes_charm(weapon):
+            box.operator(CS2STUDIO_OT_add_charm.bl_idname, icon='LINKED')
         for arm in _charms(weapon):
             col = box.column(align=True)
             row = col.row(align=True)
@@ -502,6 +645,7 @@ classes = (
     CS2STUDIO_OT_spawn_weapon,
     CS2STUDIO_OT_import_link,
     CS2STUDIO_OT_add_charm,
+    CS2STUDIO_OT_toggle_module,
     CS2STUDIO_State,
     CS2STUDIO_ModuleProps,
     CS2STUDIO_PT_weapons,
@@ -519,11 +663,21 @@ def register():
     bpy.types.Object.cs2studio_float_unlocked = BoolProperty(
         name="Unlock Float Cap", default=False, update=_float_lock_update,
         description="Allow any wear from 0 to 1, also outside the skin's float cap")
+    # gloves bake these: no keyframes
+    bpy.types.Object.cs2studio_glove_wear = FloatProperty(
+        name="Wear", min=0.0, max=1.0, precision=4, step=1, get=_skin_wear_get, set=_skin_wear_set, options=set(),
+        description="The finish's wear (float): 0 = Factory New, 1 = fully worn")
+    bpy.types.Object.cs2studio_glove_seed = IntProperty(
+        name="Pattern", min=0, max=1000, get=_skin_seed_get, set=_skin_seed_set, options=set(),
+        description="The finish's pattern seed (paint seed), 0-1000")
     bpy.types.Object.cs2studio_perfect_world = BoolProperty(
-        name="Perfect World", get=_pw_get, set=_pw_set,
+        options=set(), name="Perfect World", get=_pw_get, set=_pw_set,
         description="Show this weapon's skin in its Perfect World (China) version (only skins that have one)")
+    bpy.types.Object.cs2studio_scrape = FloatProperty(
+        name="Scrape", min=0.0, max=1.0, subtype='FACTOR', get=_scrape_get, set=_scrape_set,
+        description="How scraped the sticker on the active tile is")
     bpy.types.Object.cs2studio_glove_res = EnumProperty(
-        name="Glove Resolution", items=GLOVE_RES, get=_glove_res_get, set=_glove_res_set)
+        options=set(), name="Glove Resolution", items=GLOVE_RES, get=_glove_res_get, set=_glove_res_set)
     bpy.types.Object.cs2studio_seed = IntProperty(
         name="Pattern", min=0, max=1000, get=_skin_seed_get, set=_skin_seed_set,
         description="The skin's pattern seed (paint seed), 0-1000")
@@ -531,7 +685,10 @@ def register():
 
 def unregister():
     del bpy.types.Object.cs2studio_seed
+    del bpy.types.Object.cs2studio_glove_seed
+    del bpy.types.Object.cs2studio_glove_wear
     del bpy.types.Object.cs2studio_glove_res
+    del bpy.types.Object.cs2studio_scrape
     del bpy.types.Object.cs2studio_perfect_world
     del bpy.types.Object.cs2studio_float_unlocked
     del bpy.types.Object.cs2studio_wear

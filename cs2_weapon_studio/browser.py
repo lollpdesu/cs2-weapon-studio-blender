@@ -44,8 +44,8 @@ class CS2STUDIO_OT_detect_cs2(bpy.types.Operator):
 class CS2STUDIO_OT_uninstall(bpy.types.Operator):
     bl_idname = "cs2studio.uninstall"
     bl_label = "Uninstall CS2 Weapon Studio"
-    bl_description = ("Remove this add-on from Blender. Your .blend files and the sticker materials in them "
-                      "are not touched")
+    bl_description = ("Remove this add-on from Blender. Your .blend files are not touched, but textures that aren't "
+                      "packed into them are lost")
 
     remove_cache: BoolProperty(
         name="Also delete the cached sticker list and textures", default=True,
@@ -59,7 +59,7 @@ class CS2STUDIO_OT_uninstall(bpy.types.Operator):
     def draw(self, context):
         col = self.layout.column()
         col.label(text="The add-on will be disabled and removed.")
-        col.label(text="Your .blend files and their sticker materials stay as they are.")
+        col.label(text="Your .blend files stay as they are. Textures that aren't packed are lost.")
         col.prop(self, "remove_cache")
 
     def execute(self, context):
@@ -109,6 +109,11 @@ class CS2STUDIO_Preferences(bpy.types.AddonPreferences):
         description="Spawned weapons without a skin use the weapon's substrate color texture as the base color "
                     "when the game has one, instead of the default finish's color",
     )
+    pack_textures: BoolProperty(
+        name="Pack Textures", default=True,
+        description="Keep the weapons', skins' and charms' textures inside the .blend, so it works on other computers "
+                    "and without the add-on. Off: they are linked to the add-on's folder and the file stays small",
+    )
     auto_update: BoolProperty(
         name="Update Sticker List Automatically", default=True,
         description="Load the sticker list when Blender starts and rebuild it when a CS2 update changes the game files "
@@ -124,6 +129,7 @@ class CS2STUDIO_Preferences(bpy.types.AddonPreferences):
             ok = cd.vpk_path_for(self.cs2_path) is not None
             layout.label(text="pak01_dir.vpk found" if ok else "pak01_dir.vpk not found in this folder",
                          icon='CHECKMARK' if ok else 'ERROR')
+        layout.prop(self, "pack_textures")
         layout.prop(self, "prefer_substrate")
         layout.prop(self, "auto_update")
         layout.separator()
@@ -151,13 +157,8 @@ NEW_COLLECTION = "NEW"
 
 
 def _cache_dir():
-    try:
-        return bpy.utils.extension_path_user(ADDON_ID, path="cache", create=True)
-    except Exception:
-        import tempfile
-        d = os.path.join(tempfile.gettempdir(), "cs2_sticker_cache")
-        os.makedirs(d, exist_ok=True)
-        return d
+    from . import textures as tx
+    return tx.cache_dir("cache")
 
 
 def _index_key(vpk_file):
@@ -608,30 +609,33 @@ def _image_name(vtex_path, suffix="", game=None):
     return name
 
 
+def _have_image(name, size=None):
+    """The image of that name this add-on made, if it is in the file (and has that size)."""
+    img = bpy.data.images.get(name)
+    if img is not None and img.get("cs2_source") == name and (size is None or tuple(img.size) == size) and img.has_data:
+        return img
+    return None
+
+
 def _make_image(name, arr, colorspace):
     """Image from an (h, w, 4) or (h, w) uint8 array (top row first), stored as a PNG in the
     add-on cache and packed into the .blend. Reuses an identical existing image."""
-    from .sourceio.pylib.image import encode_png
     from . import _set_colorspace
+    from . import textures as tx
     h, w = arr.shape[:2]
-    img = bpy.data.images.get(name)
-    if img is not None and tuple(img.size) == (w, h) and img.get("cs2_source") == name and img.has_data:
+    img = _have_image(name, (w, h))
+    if img is not None:
         return img  # shared textures (scratches, default masks) are reused across stickers
-    channels = 1 if arr.ndim == 2 else arr.shape[2]
     safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in name)
-    path = os.path.join(_cache_dir(), "textures", safe + ".png")
+    path = tx.cache_path(os.path.join(_cache_dir(), "textures"), safe)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(bytes(encode_png(np.ascontiguousarray(arr).tobytes(), w, h, channels)))
+    tx.write_png(arr, path)
     img = bpy.data.images.load(path, check_existing=False)
     img.name = name
     _set_colorspace(img, colorspace)
     img.alpha_mode = 'CHANNEL_PACKED'
     img["cs2_source"] = name
-    try:
-        img.pack()
-    except RuntimeError as e:
-        print("CS2 sticker: could not pack %s: %s" % (name, e))
+    tx.pack(img)
     return img
 
 
@@ -641,7 +645,8 @@ def _texture_array(data, name):
     if embedded is None:
         return cd.read_texture(data)
     ext, blob = embedded
-    path = os.path.join(_cache_dir(), "tmp_" + name.replace("/", "_").replace(" ", "_") + ext)
+    from . import textures as tx
+    path = tx.temp_file("texture", ext)
     with open(path, "wb") as f:
         f.write(blob)
     img = bpy.data.images.load(path, check_existing=False)
@@ -711,15 +716,17 @@ def load_sticker(context, sticker):
         if data is None:
             print("CS2 sticker import: missing texture", vtex)
             continue
-        arr, info = _texture_array(data, vtex)
+        info = cd.texture_info(data)
+        size = (info["width"], info["height"])
         if param == "g_tSticker0":
-            aspect = info["width"] / max(1, info["height"])
-        for prop, channel, colorspace in targets:
-            if channel is None:
-                img = _make_image(_image_name(vtex, game=game), arr, colorspace)
-            else:
-                img = _make_image(_image_name(vtex, " %s" % "RGBA"[channel], game),
-                                  np.ascontiguousarray(arr[..., channel]), colorspace)
+            aspect = size[0] / max(1, size[1])
+        names = [_image_name(vtex, "" if channel is None else " %s" % "RGBA"[channel], game)
+                 for _prop, channel, _space in targets]
+        have = [_have_image(n, size) for n in names]
+        arr = None if all(i is not None for i in have) else _texture_array(data, vtex)[0]
+        for (prop, channel, colorspace), name, img in zip(targets, names, have):
+            if img is None:
+                img = _make_image(name, arr if channel is None else np.ascontiguousarray(arr[..., channel]), colorspace)
             images[prop] = img
     return vmat, images, aspect
 
@@ -831,7 +838,7 @@ def load_weapon_mask(context, key, legacy=False, vmat_path=None):
         patterns = ["*sticker_mask_legacy*", "*sticker_cavity_legacy*"] if legacy else ["*sticker_mask_hd*"]
         path = None
         for pat in patterns:
-            hits = sorted(k for k, _data in game.vpk.glob("weapons/models/%s/materials/stickers/%s" % (folder, pat)))
+            hits = cd.find_files(game, "weapons/models/%s/materials/stickers/%s.vtex_c" % (folder, pat))
             if hits:
                 path = hits[0]
                 break
@@ -1080,17 +1087,34 @@ def _watch():
     return WATCH_INTERVAL
 
 
+def _release_archives():
+    """Timer: close the game's archives when nothing used them for a while (see cs2data.Game.release_idle)."""
+    cd.Game.release_idle()
+    return 5.0
+
+
 def register():
     for c in classes:
         bpy.utils.register_class(c)
+    bpy.app.timers.register(_release_archives, first_interval=5.0, persistent=True)
+    from . import textures as tx
+    if tx.pack_before_save not in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.append(tx.pack_before_save)
     bpy.types.WindowManager.cs2studio_browser = PointerProperty(type=CS2STUDIO_BrowserState)
     bpy.app.timers.register(_auto_detect, first_interval=0.5)
     bpy.app.timers.register(_watch, first_interval=2.0, persistent=True)
 
 
 def unregister():
-    if bpy.app.timers.is_registered(_watch):
-        bpy.app.timers.unregister(_watch)
+    for t in (_watch, _release_archives):
+        if bpy.app.timers.is_registered(t):
+            bpy.app.timers.unregister(t)
+    cd.Game._cache.clear()
+    from . import jobs
+    from . import textures as tx
+    while tx.pack_before_save in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.remove(tx.pack_before_save)
+    jobs.shutdown()
     del bpy.types.WindowManager.cs2studio_browser
     for c in reversed(classes):
         bpy.utils.unregister_class(c)

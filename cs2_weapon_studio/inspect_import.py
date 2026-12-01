@@ -4,13 +4,13 @@ and every sticker."""
 
 import time
 
-import bpy
-
 from . import browser as br
 from . import cs2data as cd
-from . import inspect_link
 from . import weapon_list as wl
 from . import weapon_slots as ws
+
+
+SOUVENIR = 12            # the item quality "tournament"
 
 
 class ImportProblem(Exception):
@@ -29,15 +29,34 @@ def describe(item, data):
     key = wl.key_for_classname((data.get("weapons") or {}).get(str(item["defindex"])))
     if key is None:
         return None
+    return title(data, key, item["paintindex"], item.get("stattrak"), item.get("quality") == SOUVENIR)
+
+
+def title(data, key, pid, stattrak=False, souvenir=False):
+    """What the game calls a weapon with finish `pid` (0: none)."""
     name = wl.display(key)
-    skin = (data.get("paint_names") or {}).get(str(item["paintindex"]))
-    if skin and item["paintindex"]:
+    skin = (data.get("paint_names") or {}).get(str(pid))
+    if skin and pid:
         name += " | " + skin
-    if item.get("stattrak"):
+    if stattrak:
         name = "StatTrak™ " + name
-    if wl.is_knife(key):
-        name = "★ " + name
-    return name
+    elif souvenir:
+        name = "Souvenir " + name
+    return "★ " + name if wl.is_knife(key) else name
+
+
+def glove_title(data, did, pid):
+    skin = (data.get("paint_names") or {}).get(str(pid)) if pid else None
+    return "★ " + data["gloves"][str(did)][1] + (" | " + skin if skin else "")
+
+
+def uses_legacy(data, key, pid, model='DEFAULT'):
+    """Does finish `pid` show on the weapon's legacy model? model 'LEGACY' / 'CS2' decide it themselves."""
+    if wl.one_model(key):
+        return False
+    if model in ('LEGACY', 'CS2'):
+        return model == 'LEGACY'
+    return pid in set(data.get("legacy_paints") or [])
 
 
 def _import_gloves(context, item, data, t, glove_res):
@@ -45,24 +64,31 @@ def _import_gloves(context, item, data, t, glove_res):
     from . import gloves
     pid = int(item["paintindex"] or 0)
     game = cd.Game.open(br.cs2_root(context))
-    info = data["gloves"][str(item["defindex"])]
-    skin_name = (data.get("paint_names") or {}).get(str(pid), "")
-    title = "★ " + info[1] + (" | " + skin_name if skin_name else "")
+    name = glove_title(data, item["defindex"], pid)
     if pid and gloves.glove_finish(game, data, pid) is None:
         raise ImportProblem("The finish of these gloves (paint kit %d) isn't in this CS2 install" % pid)
-    obj = gloves.import_glove(context, game, data, item["defindex"], pid, float(item["paintwear"] or 0.1),
-                              name=title, seed=int(item.get("paintseed") or 0), size=int(glove_res))
-    parts = [title + (" (Perfect World)" if obj.get("cs2_perfect_world") else ""),
-             "wear %.4f" % float(obj.get("cs2_skin_wear", 0.0))]
-    if obj.get("cs2_glove_seeded"):
-        parts.append("pattern %d" % int(obj.get("cs2_skin_seed", 0)))
-    return obj, ", ".join(parts) + " (%.1f s)" % (time.time() - t), False
+    wear = item.get("paintwear")
+    obj = gloves.import_glove(context, game, data, item["defindex"], pid, 0.1 if wear is None else float(wear),
+                              name=name, seed=int(item.get("paintseed") or 0), size=int(glove_res))
+    return obj, ", ".join(summary(obj, name)) + " (%.1f s)" % (time.time() - t), False
+
+
+def summary(obj, name):
+    """What the status bar says about a weapon or gloves: name, wear, pattern."""
+    parts = [name + (" (Perfect World)" if obj.get("cs2_perfect_world") else "")]
+    if obj.get("cs2_skin_compmat") or obj.get("cs2_glove"):
+        parts.append("wear %.4f" % float(obj.get("cs2_skin_wear", 0.0)))
+        if not obj.get("cs2_glove") or obj.get("cs2_glove_seeded"):
+            parts.append("pattern %d" % int(obj.get("cs2_skin_seed", 0)))
+    return parts
 
 
 def import_item(context, item, stickers=True, armature=False, charms=True, model='DEFAULT', perfect_world=None,
                 glove_res=1024):
     """Import an item (see _import_item). perfect_world: True / False for the whole item (skin, stickers, charm),
     None: the browser's toggle. glove_res: the bake resolution of gloves."""
+    from . import own
+    own.object_mode(context)
     if perfect_world is None:
         perfect_world = cd.perfect_world_on()
     with cd.force_perfect_world(perfect_world):
@@ -72,7 +98,7 @@ def import_item(context, item, stickers=True, armature=False, charms=True, model
 def _import_item(context, item, stickers, armature, charms, model, glove_res):
     """Create everything a decoded console link describes. Returns (weapon object, message, warning?).
     model: 'DEFAULT' (the model the game uses for the finish), 'LEGACY' or 'CS2' (forced; knives have one)."""
-    from . import importer, skin
+    from . import importer, own, skin
     t = time.time()
     data = _index(context)
     if str(item["defindex"]) in (data.get("gloves") or {}):
@@ -80,50 +106,45 @@ def _import_item(context, item, stickers, armature, charms, model, glove_res):
     classname = (data.get("weapons") or {}).get(str(item["defindex"]))
     key = wl.key_for_classname(classname)
     if key is None:
-        raise ImportProblem("The link is for %s, which can't be imported yet (gloves aren't supported)"
-                            % (classname or "item %d" % item["defindex"]))
-    knife = wl.is_knife(key)
+        raise ImportProblem("The link is for %s, which can't be imported" % (classname or "item %d" % item["defindex"]))
     pid = int(item["paintindex"] or 0)
-    legacy = pid in set(data.get("legacy_paints") or []) and not knife
-    if model in ('LEGACY', 'CS2') and not knife:
-        legacy = model == 'LEGACY'
+    legacy = uses_legacy(data, key, pid, model)
     kit = (data.get("paint_kits") or {}).get(str(pid))
     if pid and kit is None:
         raise ImportProblem("Paint kit %d is not in this CS2 install's item list (update CS2, then reload the "
                             "sticker list)" % pid)
 
     game = cd.Game.open(br.cs2_root(context))
-    p = br.prefs(context)
+    path = skin.composite_path(game, kit[0], kit[1]) if pid else None
+    # without a skin: the weapon's own default finish, as the game shows it
     weapon = importer.import_weapon(
         context, game, key, legacy=legacy,
         stattrak=bool(item.get("stattrak")), kills=int(item.get("kills") or 0),
         nametag=bool(item.get("customname")), text=item.get("customname") or "",
-        prefer_substrate=bool(getattr(p, "prefer_substrate", True)), armature=armature)
-    title = describe(item, data) or wl.display(key)
-    weapon.name = title
+        prefer_substrate=False, armature=armature, painted=path is not None)
+    name = describe(item, data) or wl.display(key)
+    weapon.name = name
     if weapon.parent is not None and weapon.parent.type == 'ARMATURE':
-        weapon.parent.name = weapon.parent.data.name = title + " Armature"
+        weapon.parent.name = weapon.parent.data.name = name + " Armature"
     if weapon.users_collection:
-        weapon.users_collection[0].name = title
+        weapon.users_collection[0].name = name
 
     notes = []
     skin_name = (data.get("paint_names") or {}).get(str(pid), "")
-    if pid:
-        path = skin.composite_path(game, kit[0], kit[1])
-        if path is None:
-            notes.append("skin files not found")
-        else:
-            kit_range = (kit[2], kit[3]) if len(kit) >= 4 else (0.0, 1.0)
-            n = skin.apply_skin(game, weapon, path, int(item["paintseed"]), float(item["paintwear"]), skin_name,
-                                kit_range)
-            if n == 0:
-                notes.append("no paintable material")
+    if pid and path is None:
+        notes.append("skin files not found")
+    elif pid:
+        kit_range = (kit[2], kit[3]) if len(kit) >= 4 else (0.0, 1.0)
+        old = skin.apply_skin(game, weapon, path, int(item["paintseed"]), float(item["paintwear"]), skin_name, kit_range)
+        own.remove_unused(old)
+        if not old:
+            notes.append("no paintable material")
     weapon["cs2_paintindex"] = pid
     # later pattern changes read the same files (cs2data.Game.open(..., perfect_world=...))
     weapon["cs2_perfect_world"] = bool(getattr(game, "perfect_world", False))
 
     placed, missing = 0, []
-    if stickers and item["stickers"] and not knife and key in ws.WEAPONS:
+    if stickers and item["stickers"] and key in ws.WEAPONS:
         placed, missing = br.place_link_stickers(context, weapon, key, legacy, item)
     hung = 0
     if charms and item.get("keychains"):
@@ -133,8 +154,7 @@ def _import_item(context, item, stickers, armature, charms, model, glove_res):
     weapon.select_set(True)
     context.view_layer.objects.active = weapon
 
-    parts = [title + (" (Perfect World)" if weapon["cs2_perfect_world"] else ""),
-             "wear %.4f" % item["paintwear"], "pattern %d" % item["paintseed"]]
+    parts = summary(weapon, name)
     if placed:
         parts.append("%d sticker%s" % (placed, "" if placed == 1 else "s"))
     if hung:

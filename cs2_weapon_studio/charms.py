@@ -21,6 +21,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 from mathutils import Matrix, Vector
 
+from . import anim
 from . import charm_mats
 from . import importer
 from . import materials as mats
@@ -87,11 +88,13 @@ def set_pattern(context, arm, pattern):
     """Re-evaluate the pattern-dependent material values of a charm (hue, brightness, liquid level, ...)."""
     from . import browser as br
     from . import cs2data as cd
+    from . import own
     arm["cs2_charm_pattern"] = int(pattern)
     game = cd.Game.open(br.cs2_root(context), perfect_world=arm.get("cs2_perfect_world"))
     for ch in arm.children:
         if ch.type != 'MESH':
             continue
+        own.make_own(ch)
         for slot in ch.material_slots:
             if slot.material is not None and slot.material.get("cs2_charm_vmat"):
                 charm_mats.update_pattern(game, slot.material, pattern_seed(pattern))
@@ -107,6 +110,12 @@ def charm_point(model, legacy, offset=None):
     return Vector(importer.to_blender(att[:3, 3]).tolist())
 
 
+def takes_charm(weapon):
+    """Guns hang charms, knives and gloves don't."""
+    from . import weapon_slots
+    return weapon is not None and weapon.get("cs2_weapon") in weapon_slots.WEAPONS
+
+
 def import_charm(context, game, weapon, charm, offset=None, pattern=0, sticker=None, physics=True, location=None):
     """Hang a charm on `weapon` (the weapon mesh object), or with weapon None place it on its own at `location`.
     charm: an index entry [name, model, material override, image]. sticker: a sticker index entry for a sticker
@@ -117,6 +126,13 @@ def import_charm(context, game, weapon, charm, offset=None, pattern=0, sticker=N
         raise RuntimeError("charm model not found: %s" % model_path)
     model = md.Model(raw)
     m = _merged_mesh(model)
+    if weapon is None:
+        point = Vector(location or context.scene.cursor.location)
+    elif not takes_charm(weapon):
+        raise RuntimeError("charms only hang on guns")
+    else:
+        wmodel = md.Model(game.read(importer.cd.weapon_model_path(game, importer.ws.folder(weapon["cs2_weapon"]))))
+        point = charm_point(wmodel, bool(weapon.get("cs2_legacy_model")), offset)
 
     coll = weapon.users_collection[0] if weapon is not None and weapon.users_collection else context.collection
     me = importer._build_mesh(name, m)
@@ -141,12 +157,8 @@ def import_charm(context, game, weapon, charm, offset=None, pattern=0, sticker=N
 
     # hang it from the weapon: parented to the weapon object (which follows the weapon's armature, if any)
     if weapon is not None:
-        wmodel = md.Model(game.read(importer.cd.weapon_model_path(game, importer.ws.folder(weapon["cs2_weapon"]))))
-        point = charm_point(wmodel, bool(weapon.get("cs2_legacy_model")), offset)
         arm.parent = weapon
         arm.matrix_parent_inverse = Matrix.Identity(4)
-    else:
-        point = Vector(location or context.scene.cursor.location)
     arm.matrix_basis = Matrix.Translation(point)
 
     arm["cs2_charm"] = model_path
@@ -297,7 +309,7 @@ def _pose(arm, arm_mw, p3, p4):
 def _reset(arm, arm_mw, gravity=1.0, fps=24.0):
     """Start state: the charm already hanging still under gravity (settled from its model pose)."""
     pin, p3, p4 = _rest_points(arm_mw, arm)
-    st = {"frame": None, "p": (p3.copy(), p4.copy()), "q": (p3.copy(), p4.copy()), "cache": {}}
+    st = {"frame": None, "p": (p3.copy(), p4.copy()), "q": (p3.copy(), p4.copy()), "cache": {}, "rel": {}}
     lengths = ((p3 - pin).length, (p4 - p3).length)
     if gravity > 0.0:
         for _ in range(400):
@@ -306,9 +318,26 @@ def _reset(arm, arm_mw, gravity=1.0, fps=24.0):
     return st
 
 
+def _between(arm, arm_mw, st, frame, part):
+    """A moment between two frames, as motion blur asks for: the rods' ends seen from the weapon, blended towards the
+    next frame (or carried on from the last one while the next isn't simulated yet)."""
+    a, b, c = (st["rel"].get(f) for f in (frame, frame + 1, frame - 1))
+    if a is None:
+        return
+    if b is not None:
+        r = [x.lerp(y, part) for x, y in zip(a, b)]
+    elif c is not None:
+        r = [x + (x - y) * part for x, y in zip(a, c)]
+    else:
+        r = a
+    pin = _rest_points(arm_mw, arm)[0]
+    _pose(arm, arm_mw, pin + r[0], pin + r[1])
+
+
 def update(scene, depsgraph=None):
     """Step every charm with physics to the scene's current frame."""
     frame = scene.frame_current
+    part = scene.frame_subframe
     fps = scene.render.fps / max(scene.render.fps_base, 1e-6)
     for arm in [o for o in scene.objects if o.type == 'ARMATURE' and o.get("cs2_charm_tip") is not None]:
         props = arm.cs2studio_charm
@@ -322,6 +351,10 @@ def update(scene, depsgraph=None):
         ev = arm.evaluated_get(depsgraph) if depsgraph is not None else arm
         arm_mw = ev.matrix_world.copy()
         st = _STATE.get(arm.name)
+        if part > 1e-4:
+            if st is not None:
+                _between(arm, arm_mw, st, frame, part)
+            continue
         if st is None or frame <= scene.frame_start:
             st = _STATE[arm.name] = _reset(arm, arm_mw, props.gravity, fps)
         if st["frame"] == frame:
@@ -340,6 +373,8 @@ def update(scene, depsgraph=None):
             st["p"], st["q"] = fresh["p"], fresh["q"]
         st["frame"] = frame
         st["cache"][frame] = (tuple(v.copy() for v in st["p"]), tuple(v.copy() for v in st["q"]))
+        pin = _rest_points(arm_mw, arm)[0]
+        st["rel"][frame] = (st["p"][0] - pin, st["p"][1] - pin)
         _pose(arm, arm_mw, *st["p"])
         _slosh(arm, st, frame, fps, props.gravity)
 
@@ -402,10 +437,21 @@ def _pattern_get(self):
 
 
 def _pattern_set(self, value):
+    from . import anim
+    arm = self.id_data
+    same = int(arm.get("cs2_charm_pattern", -1)) == int(value)
+    arm["cs2_charm_pattern"] = int(value)
+    if same and anim.evaluating(arm) or anim.postponed(arm, "charm pattern", "cs2studio_charm.pattern", int(value)):
+        return
     try:
-        set_pattern(bpy.context, self.id_data, value)
+        _show_pattern(arm, int(value))
     except Exception as e:
         print("CS2 charm: pattern change failed:", e)
+
+
+@anim.handles("charm pattern")
+def _show_pattern(arm, value):
+    set_pattern(bpy.context, arm, value)
 
 
 class CS2STUDIO_CharmProps(bpy.types.PropertyGroup):

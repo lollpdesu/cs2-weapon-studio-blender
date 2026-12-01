@@ -13,7 +13,6 @@ map with the slot's position, and the weapon's sticker mask limits where sticker
 
 import bpy
 
-from . import nodes_build as nb
 from .materials import AO_MIX
 from . import weapon_slots as ws
 
@@ -80,12 +79,15 @@ def _new_wrapper_group(mat):
     return wg
 
 
-def ensure_wrapper(mat, uv_name):
-    """The weapon material's "CS2 Weapon Stickers" node, inserted before the Material Output if new."""
+def ensure_wrapper(mat, uv_name, wg=None):
+    """The weapon material's "CS2 Weapon Stickers" node, inserted before the Material Output if new. wg: the group to
+    use (a weapon's materials share one), else a new one."""
     nt = mat.node_tree
     node = find_wrapper_node(mat)
+    if node is not None and wg is not None and node.node_tree != wg:
+        node.node_tree = wg
     if node is None:
-        wg = _new_wrapper_group(mat)
+        wg = wg or _new_wrapper_group(mat)
         out = next((n for n in nt.nodes if n.bl_idname == 'ShaderNodeOutputMaterial' and n.is_active_output), None)
         if out is None:
             out = next((n for n in nt.nodes if n.bl_idname == 'ShaderNodeOutputMaterial'), None)
@@ -241,15 +243,45 @@ def apply_mask(mat, wrapper_node, image, uv_name, weapon_label):
     return True
 
 
+def sticker_materials(weapon_obj, game=None):
+    """The materials of an imported weapon the game puts stickers on, the one with most faces first (some legacy
+    models have two). Other objects: the active material."""
+    if not weapon_obj.get("cs2_weapon"):
+        return [weapon_obj.active_material]
+    import numpy as np
+    from . import composite as cp
+    polys = weapon_obj.data.polygons
+    index = np.empty(len(polys), np.int32)
+    polys.foreach_get("material_index", index)
+    counts = np.bincount(index, minlength=len(weapon_obj.material_slots))
+    found = []
+    for i, ms in enumerate(weapon_obj.material_slots):
+        mat = ms.material
+        if mat is None or _is_gap(mat) or any(mat == m for _n, m in found):
+            continue
+        src = mat.get("cs2_source")
+        takes = find_wrapper_node(mat) is not None and not src
+        if src and game is not None:
+            takes = bool((cp.material_params(game, src) or {}).get("F_STICKERS"))
+        if takes:
+            found.append((int(counts[i]), mat))
+    found.sort(key=lambda f: -f[0])
+    return [m for _n, m in found] or [weapon_obj.active_material]
+
+
 def place_sticker(context, weapon_obj, key, slot, slot_data, uv_name, sticker, state, wear=None, legacy=None,
                   slot_label=None):
-    """Layer `sticker` into slot `slot` (game slot number) of the weapon's active material, placed with
-    `slot_data` (a slot entry from cs2data.read_sticker_slots).
-    Returns (material, slot node, mask found)."""
+    """Layer `sticker` into slot `slot` (game slot number) of the weapon's sticker materials, placed with `slot_data`
+    (a slot entry from cs2data.read_sticker_slots). Returns (material, slot node, mask found)."""
     from . import assign_group_images, set_sun_driver, NESTED_TAG
     from . import browser as br
+    from . import cs2data as cd
+    from . import lean
+    from . import own
 
-    mat = weapon_obj.active_material
+    own.make_own(weapon_obj)
+    mats = sticker_materials(weapon_obj, cd.Game.open(br.cs2_root(context)) if weapon_obj.get("cs2_weapon") else None)
+    mat = mats[0]
     if mat is None:
         mat = bpy.data.materials.new(weapon_obj.name)
         try:
@@ -269,18 +301,18 @@ def place_sticker(context, weapon_obj, key, slot, slot_data, uv_name, sticker, s
     vmat, images, _aspect = br.load_sticker(context, sticker)
 
     label = "%s | %s" % (slot_label or "Slot %d" % slot, display)
-    g = bpy.data.node_groups.new("CS2 Sticker " + label, 'ShaderNodeTree')
-    nb.build_main_group(g)
+    g = lean.full_group("CS2 Sticker " + label)
     g[NESTED_TAG] = 1
     g["cs2_images"] = images
     g["cs2_sticker_material"] = mat_path
     sun = next((o for o in context.scene.objects if o.type == 'LIGHT' and o.data.type == 'SUN'), None)
     if sun is not None:
         g["cs2_sun"] = sun
-    set_sun_driver(g, sun)
     from_alpha = assign_group_images(g, images)
 
     wrapper = ensure_wrapper(mat, uv_name)
+    for other in mats[1:]:
+        ensure_wrapper(other, uv_name, wrapper.node_tree)
     if not _is_gap(mat):
         setup_gap_materials(weapon_obj, wrapper.node_tree)
     node = set_slot(wrapper, slot, g, label)
@@ -289,17 +321,27 @@ def place_sticker(context, weapon_obj, key, slot, slot_data, uv_name, sticker, s
     for name, val in (("Wear Mask From Sticker Alpha", from_alpha), ("Layer Over Base Shader", 1.0),
                       ("UV Placement", 1.0), ("Slot X", x), ("Slot Y", y), ("Slot Scale", scale), ("Rotation", rot)):
         node.inputs[name].default_value = val
+    g = lean.trim(g, node)
+    set_sun_driver(g, sun)
+    relink(wrapper.node_tree)
 
-    mask_found = False
     if legacy is None:
         legacy = getattr(state, "model", 'HD') == 'LEGACY'
-    mask_img = br.load_weapon_mask(context, key, legacy, mat.get("cs2_source"))
-    if mask_img is not None:
-        uv0 = weapon_obj.data.uv_layers[0].name if len(weapon_obj.data.uv_layers) else ""
-        label = ws.display(key) + (" Legacy" if legacy else "") if key in ws.WEAPONS else weapon_obj.name
-        apply_mask(mat, wrapper, mask_img, uv0, label)
-        mask_found = True
+    mask_found = [connect_mask(context, weapon_obj, m, key, legacy) for m in mats][0]
     return mat, node, mask_found
+
+
+def connect_mask(context, weapon_obj, mat, key, legacy):
+    """The weapon's sticker mask (for this material) on its "CS2 Weapon Stickers" node. Returns True if it has one."""
+    from . import browser as br
+    wrapper = find_wrapper_node(mat)
+    img = br.load_weapon_mask(context, key, legacy, mat.get("cs2_source")) if wrapper is not None else None
+    if img is None:
+        return False
+    uv0 = weapon_obj.data.uv_layers[0].name if len(weapon_obj.data.uv_layers) else ""
+    label = ws.display(key) + (" Legacy" if legacy else "") if key in ws.WEAPONS else weapon_obj.name
+    apply_mask(mat, wrapper, img, uv0, label)
+    return True
 
 
 def upgrade_wrappers():

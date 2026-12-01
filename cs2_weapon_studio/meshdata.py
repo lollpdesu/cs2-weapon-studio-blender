@@ -188,8 +188,16 @@ class Model:
 
         out = {"positions": [], "normals": [], "uv0": [], "uv1": [], "bone_idx": [], "bone_w": []}
         have = {"normals": True, "uv0": True, "uv1": True, "bone_idx": True, "bone_w": True}
+        arrays = [_vertex_arrays(vb) for vb in vbs]
+        # a part without the second UV map (the Nova's shells) doesn't take it away from the rest: stickers are
+        # placed on it
+        for key in ("uv0", "uv1"):
+            if any(arrays[k][key] is not None for k in used_vb):
+                for a, vb in zip(arrays, vbs):
+                    if a[key] is None:
+                        a[key] = np.zeros((vb["count"], 2))
         for k, vb in enumerate(vbs):
-            a = _vertex_arrays(vb)
+            a = arrays[k]
             n = vb["count"]
             out["positions"].append(a["positions"])
             for key, width in (("normals", 3), ("uv0", 2), ("uv1", 2), ("bone_idx", 4), ("bone_w", 4)):

@@ -1,8 +1,8 @@
 bl_info = {
     "name": "CS2 Weapon Studio",
     "author": "Lollp",
-    "version": (1, 0, 0),
-    "blender": (4, 2, 0),
+    "version": (1, 2, 0),
+    "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > CS2 Studio, Properties > Material > CS2 Studio Sticker",
     "description": "CS2 weapons, skins (wear and pattern), StatTrak, name tags and stickers from the game files and inspect links",
     "category": "Material",
@@ -279,11 +279,16 @@ def rebuild_nested_group(g):
         ins = [(l.from_socket, l.to_socket.name) for l in tree.links if l.to_node == n]
         outs = [(l.from_socket.name, l.to_socket) for l in tree.links if l.from_node == n]
         saved.append((tree, n, values, ins, outs))
+    from . import lean
+    const = lean.constants(g)
+    if lean.TAG in g:
+        del g[lean.TAG]
     nb.build_main_group(g)
     images = {k: v for k, v in (g.get("cs2_images") or {}).items() if isinstance(v, bpy.types.Image)}
     assign_group_images(g, images)
     set_sun_driver(g, g.get("cs2_sun") if isinstance(g.get("cs2_sun"), bpy.types.Object) else None)
     for tree, n, values, ins, outs in saved:
+        values = dict(const, **values)
         for name, val in values.items():
             sock = n.inputs.get(name)
             if sock is not None and hasattr(sock, "default_value"):
@@ -665,9 +670,11 @@ def register():
     for c in classes:
         bpy.utils.register_class(c)
     bpy.types.Material.cs2studio_sticker = PointerProperty(type=CS2STUDIO_StickerSettings)
-    from . import browser, charms, studio_browser, weapon_ui
+    from . import anim, browser, charms, gloves, studio_browser, weapon_ui
+    anim.register()
     browser.register()
     charms.register()
+    gloves.register()
     weapon_ui.register()
     studio_browser.register()
     bpy.app.handlers.load_post.append(_on_load_post)
@@ -677,9 +684,11 @@ def register():
 def unregister():
     if _on_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_on_load_post)
-    from . import browser, charms, studio_browser, weapon_ui
+    from . import anim, browser, charms, gloves, studio_browser, weapon_ui
+    anim.unregister()
     studio_browser.unregister()
     weapon_ui.unregister()
+    gloves.unregister()
     charms.unregister()
     browser.unregister()
     del bpy.types.Material.cs2studio_sticker

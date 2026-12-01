@@ -15,7 +15,7 @@ UV conventions: Source 2 texture coordinates have V pointing down. The group inp
 
 Paint styles (F_PAINT_STYLE): 0 Solid, 1 Hydrographic, 2 Spraypaint, 3 Anodized, 4 Anodized Multicolored,
 5 Anodized Airbrushed, 6 Custom Paint Job, 7 Patina, 8 Gunsmith. Case hardening is done for Patina skins.
-Not done (yet): overlays, spraypaint halftone, patina age, trilinear case hardening.
+Not done: patina age (no skin uses it).
 """
 
 import math
@@ -213,16 +213,7 @@ class Compositor:
     @_memo
     def masks(self):
         r = self.weapon_tex("g_tMasks", "raw")
-        if r is None:
-            return (0.0, 0.0, 0.0)
-        if self.P.d.get("__legacy_masks__") and self.style in (0, 1):
-            # legacy (pre-packed CS:GO) masks on solid/hydrographic skins: green/blue force colour 2/3 only where
-            # red is 0. Matches the game: the legacy Five-SeveN frame (green only) takes colour 2 on Kami, while
-            # the legacy AK magazine (red + green) keeps the pattern on Blue Laminate.
-            F = self.F
-            mr, mg, mb = F.sep(r[0])
-            return F.vec3(mr, mg * (1.0 - mr), mb * (1.0 - mr))
-        return r[0]
+        return r[0] if r is not None else (0.0, 0.0, 0.0)
 
     @_memo
     def wcol(self):

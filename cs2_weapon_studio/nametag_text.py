@@ -87,8 +87,7 @@ def text_mask(text):
         draw(fid)
     except ValueError:                     # font unloaded meanwhile: use Blender's own font
         draw(0)
-    import uuid
-    tmp = os.path.join(tx.cache_dir("tmp"), "text_%s.png" % uuid.uuid4().hex)
+    tmp = tx.temp_file("text")
     imbuf.write(ib, filepath=tmp)
     img = bpy.data.images.load(tmp, check_existing=False)
     try:
@@ -120,9 +119,8 @@ def text_mask(text):
 def mask_image(text, name="CS2 Name Tag Text"):
     """A new Blender image holding the text mask, packed into the .blend file.
     (Packing a generated image would drop its pixels, so the mask goes through a PNG file.)"""
-    import uuid
     m = np.round(text_mask(text) * 255.0).astype(np.uint8)
-    path = os.path.join(tx.cache_dir("tmp"), "nametag_%s.png" % uuid.uuid4().hex)
+    path = tx.temp_file("nametag")
     tx.write_png(m, path)
     try:
         img = bpy.data.images.load(path, check_existing=False)
@@ -132,7 +130,7 @@ def mask_image(text, name="CS2 Name Tag Text"):
         except TypeError:
             pass
         img.pack()
-        img.filepath = "//%s.png" % bpy.path.clean_name(name)
+        tx.neutral_path(img, bpy.path.clean_name(name) + ".png")
         img["cs2_nametag_text"] = text
     finally:
         try:

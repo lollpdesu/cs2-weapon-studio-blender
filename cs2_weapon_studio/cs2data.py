@@ -4,9 +4,12 @@ Uses a small subset of SourceIO (MIT, see sourceio/LICENSE) for the VPK reader, 
 LZ4/Zstd and the binary KeyValues3 reader. File layouts follow ValveResourceFormat (MIT).
 """
 
-import os
 import contextlib
+import fnmatch
+import os
+import re
 import struct
+import time
 
 import numpy as np
 
@@ -132,6 +135,7 @@ class Game:
     """Read-only access to the files inside pak01_dir.vpk."""
 
     _cache = {}
+    _used = 0.0
     perfect_world = False
 
     def layer_of(self, path):
@@ -146,6 +150,7 @@ class Game:
     def open(cls, cs2_root, perfect_world=None):
         """The game's files; with perfect_world (default: the browser's toggle) the Perfect World layer over
         them, when this install has it."""
+        Game._used = time.time()
         base = cls._open_base(cs2_root)
         if perfect_world is None:
             perfect_world = perfect_world_on()
@@ -172,6 +177,15 @@ class Game:
             # first use, or CS2 was updated: reopen so the new directory tree is read
             cls._cache[vpk_file] = (stamp, cls(vpk_file))
         return cls._cache[vpk_file][1]
+
+    @classmethod
+    def release_idle(cls, seconds=15.0):
+        """Forget the opened archives when nothing used them for a while: an open archive can't be replaced, so a
+        CS2 update through Steam could fail while Blender is running. Opening them again takes about 0.2 s."""
+        if cls._cache and time.time() - Game._used > seconds:
+            cls._cache.clear()
+            return True
+        return False
 
     def exists(self, path):
         return bool(self.vpk.check(path.replace("\\", "/").lower()))
@@ -210,6 +224,74 @@ class LayeredGame:
             data = self.lv.find_file(p)
             return bytes(data) if data else None
         return self.base.read(path)
+
+
+# ====================================================================== file names
+# The archive's own glob() also reads every file it lists. The names alone are in the directory file.
+
+ICON_FOLDER = "panorama/images/econ/default_generated"
+LISTED = ("weapons/", "materials/models/weapons/")          # (and the icons)
+_NAMES = {}          # directory file -> (stamp, {extension: {folder: [names]}})
+
+
+def list_names(dir_file):
+    """{extension: {folder: [file names]}} of an archive's directory file: everything in the weapons' folders and the
+    generated inventory icons. Read once per game version."""
+    st = os.stat(dir_file)
+    stamp = (st.st_size, int(st.st_mtime))
+    cached = _NAMES.get(dir_file)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    with open(dir_file, "rb") as f:
+        sig, version, size = struct.unpack("<III", f.read(12))
+        if sig != 0x55AA1234:
+            raise ValueError("not a VPK directory file: %s" % dir_file)
+        f.seek(12 if version == 1 else 28)
+        tree = f.read(size)
+    out, pos, find = {}, 0, tree.find
+
+    def text(p):
+        e = find(b"\0", p)
+        return tree[p:e], e + 1
+    while True:
+        ext, pos = text(pos)
+        if not ext:
+            break
+        folders = out.setdefault(ext.decode("utf-8", "replace"), {})
+        while True:
+            folder, pos = text(pos)
+            if not folder:
+                break
+            name = folder.decode("utf-8", "replace")
+            keep = folders.setdefault(name, []) if name.startswith(LISTED) or name == ICON_FOLDER else None
+            while True:
+                e = find(b"\0", pos)
+                if e == pos:
+                    pos += 1
+                    break
+                if keep is not None:
+                    keep.append(tree[pos:e].decode("utf-8", "replace"))
+                # crc (4), preload size (2), archive (2), offset (4), length (4), terminator (2), preload bytes
+                pos = e + 19 + (tree[e + 5] | tree[e + 6] << 8)
+    _NAMES[dir_file] = (stamp, out)
+    return out
+
+
+def find_files(game, pattern):
+    """Sorted paths of the game's files (in the weapons' folders and the icons) that match a pattern with *."""
+    prefix = pattern.split("*", 1)[0]
+    base = prefix.rsplit("/", 1)[0] + "/"
+    rx = re.compile(fnmatch.translate(pattern))
+    ext = pattern.rsplit(".", 1)[-1]
+    out = []
+    for folder, names in list_names(game.vpk_file).get(ext, {}).items():
+        if not (folder + "/").startswith(base):
+            continue
+        for n in names:
+            path = "%s/%s.%s" % (folder, n, ext)
+            if path.startswith(prefix) and rx.match(path):
+                out.append(path)
+    return sorted(out)
 
 
 # ====================================================================== resource container
@@ -435,7 +517,7 @@ def read_texture(data, max_size=0):
 
 # ====================================================================== sticker index
 
-INDEX_VERSION = 9
+INDEX_VERSION = 10
 
 STICKER_TYPES = [  # (key, label) in display order
     ("PAPER", "Paper"), ("GLITTER", "Glitter"), ("HOLO", "Holo"), ("FOIL", "Foil"), ("GOLD", "Gold"),
@@ -445,10 +527,33 @@ _SUFFIX_TYPE = {"holo": "HOLO", "foil": "FOIL", "gold": "GOLD", "glitter": "GLIT
                 "lenticular": "LENTICULAR", "embroidered": "EMBROIDERED"}
 
 
-def sticker_type(material):
-    """Finish from the material name: a suffix (team_foil) or, for newer collections, a prefix (foil_name)."""
+def sticker_type(material, name=""):
+    """The finish in the sticker's name, e.g. "Aleksib (Gold, Champion)". Without a readable name: from the material,
+    a suffix (team_foil) or, for newer collections, a prefix (foil_name)."""
+    for part in re.findall(r"\(([^)]*)\)", name or ""):
+        for word in re.split(r"[,/]\s*", part):
+            t = _SUFFIX_TYPE.get(word.strip().lower())
+            if t:
+                return t
+    if name and (" " in name or "_" not in name) and "#" not in name:
+        return "PAPER"
     base = material.rsplit("/", 1)[-1].lower()
     return _SUFFIX_TYPE.get(base.rsplit("_", 1)[-1]) or _SUFFIX_TYPE.get(base.split("_", 1)[0]) or "PAPER"
+
+
+# items_game rarities in order; a skin's rarity is its weapon's and its paint's combined, as the game does it
+RARITY_STEPS = ("default", "common", "uncommon", "rare", "mythical", "legendary", "ancient", "immortal")
+
+
+def skin_rarity(data, classname, pid):
+    """The rarity of a weapon's skin: the paint kit's, raised by the weapon's own (e.g. the AK-47 is one tier up)."""
+    paint = (data.get("paint_rarity") or {}).get(str(pid))
+    if paint not in RARITY_STEPS:
+        return paint or ""
+    p = RARITY_STEPS.index(paint)
+    weapon = (data.get("weapon_rarity") or {}).get(classname, "common")
+    n = p + (RARITY_STEPS.index(weapon) if weapon in RARITY_STEPS else 1) - 1
+    return RARITY_STEPS[min(max(n, 0), 7 if p == 7 else 6)]
 
 
 def thumbnail_path(material):
@@ -559,8 +664,8 @@ def parse_kv3_text(text):
 
 def weapon_model_path(game, folder):
     """weapons/models/<folder>/weapon_*.vmdl_c (the weapon itself, not its magazine)."""
-    hits = sorted(k for k, _d in game.vpk.glob("weapons/models/%s/weapon_*.vmdl_c" % folder)
-                  if not k.endswith("_mag.vmdl_c"))
+    hits = [k for k in find_files(game, "weapons/models/%s/weapon_*.vmdl_c" % folder)
+            if not k.endswith("_mag.vmdl_c")]
     return hits[0] if hits else None
 
 
@@ -697,7 +802,6 @@ def read_model_mesh(data, mesh_name):
 
 
 def _pretty_folder(folder):
-    import re
     s = re.sub(r"(\d+)", r" \1", folder.replace("_", " ")).strip()
     return " ".join(w[:1].upper() + w[1:] for w in s.split())
 
@@ -746,7 +850,7 @@ def build_index(game, progress=None):
     hexes = {k: (v.get("hex_color") or "") for k, v in (items.get("colors") or {}).items() if isinstance(v, dict)}
     rarity_hex = {k: hexes.get(v.get("color", ""), "") for k, v in (items.get("rarities") or {}).items()
                   if isinstance(v, dict)}
-    sticker_rarity = {}
+    sticker_rarity, sticker_rank = {}, {}
     stickers = []
     coll_label = {}
     coll_newest = {}
@@ -784,18 +888,33 @@ def build_index(game, progress=None):
             label = capsule_label(folder.rsplit("/", 1)[-1])
         coll_label.setdefault(key, label)
         coll_newest[key] = max(coll_newest.get(key, 0), sid)
-        stickers.append([sid, name, mat, key, sticker_type(mat)])
-        if rarity_hex.get(kit.get("item_rarity", "")):
-            sticker_rarity[str(sid)] = rarity_hex[kit["item_rarity"]]
+        stickers.append([sid, name, mat, key, sticker_type(mat, name)])
+        rarity = kit.get("item_rarity", "")
+        if rarity_hex.get(rarity):
+            sticker_rarity[str(sid)] = rarity_hex[rarity]
+        if rarity in RARITY_STEPS:
+            sticker_rank[str(sid)] = RARITY_STEPS.index(rarity)
 
     stickers.sort(key=lambda s: -s[0])
     collections = sorted(coll_label.items(), key=lambda kv: -coll_newest[kv[0]])
 
     # for console (inspect) links: weapon item ids, skins that use the legacy model, skin names
-    weapons = {}
+    weapons, weapon_rarity = {}, {}
+    prefabs = items.get("prefabs") or {}
+
+    def prefab_rarity(names, depth=0):
+        for n in str(names or "").split():
+            p = prefabs.get(n)
+            if isinstance(p, dict) and depth < 8:
+                r = p.get("item_rarity") or prefab_rarity(p.get("prefab"), depth + 1)
+                if r:
+                    return r
+        return ""
+
     for did, item in (items.get("items") or {}).items():
         if isinstance(item, dict) and str(item.get("name", "")).startswith("weapon_") and did.isdigit():
             weapons[did] = item["name"]
+            weapon_rarity[item["name"]] = item.get("item_rarity") or prefab_rarity(item.get("prefab")) or "common"
     legacy_paints, paint_names, paint_kits = [], {}, {}
     all_kits = items.get("paint_kits") or {}
     default_kit = all_kits.get("0") if isinstance(all_kits.get("0"), dict) else {}
@@ -846,12 +965,14 @@ def build_index(game, progress=None):
         model = get("pedestal_display_model")
         if not model:
             continue
+        rarity = kc.get("item_rarity") or base.get("item_rarity") or ""
         keychains[kid] = [loc(kc.get("loc_name"), kc.get("name", "")), model, get("keychain_material"),
-                          get("image_inventory")]
+                          get("image_inventory"), RARITY_STEPS.index(rarity) if rarity in RARITY_STEPS else 0]
     return {"version": INDEX_VERSION, "stickers": stickers, "collections": [list(c) for c in collections],
             "weapons": weapons, "legacy_paints": sorted(legacy_paints), "paint_names": paint_names,
             "paint_kits": paint_kits, "keychains": keychains, "sticker_rarity": sticker_rarity,
-            "paint_rarity": paint_rarity, "gloves": gloves, "glove_paints": glove_paints}
+            "paint_rarity": paint_rarity, "weapon_rarity": weapon_rarity, "sticker_rank": sticker_rank,
+            "rarity_hex": {k: v for k, v in rarity_hex.items() if v}, "gloves": gloves, "glove_paints": glove_paints}
 
 
 # ====================================================================== KeyValues 1 (items_game.txt)
@@ -872,7 +993,6 @@ def _merge(dst, key, val):
 
 def parse_kv1(text):
     """Small, forgiving KeyValues1 parser (keys are kept as written)."""
-    import re
     global _KV_TOKEN
     if _KV_TOKEN is None:
         _KV_TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|([{}])|//[^\n]*|\[[^\]\n]*\]|([^\s{}"]+)')

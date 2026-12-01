@@ -13,7 +13,6 @@ smoothed over 3x3 texels) tints the surface and substrate; a pattern (optionally
 top. Wear lowers the surface into the substrate along the damage height (g_vDamageMinMax), burnishes and dirties.
 """
 
-import math
 
 import numpy as np
 
@@ -84,8 +83,9 @@ def _num(v):
 
 # ---------------------------------------------------------------------- the pass
 
-def composite(game, compmat, target_vmat, seed=0, wear=0.1, size=1024, seed_alt=None, cache=None):
-    P = params(game, compmat, target_vmat, seed, wear, seed_alt)
+def composite(game, compmat, target_vmat, seed=0, wear=0.1, size=1024, seed_alt=None, cache=None, rows=None, prep=None):
+    """rows, prep, cache: as for glove_comp.composite."""
+    P = prep or params(game, compmat, target_vmat, seed, wear, seed_alt)
     f = lambda n: _num(P.get(n, 0.0))
     vec = lambda n, k=4: np.array((list(P.get(n, (0.0,) * 4)) + [0.0] * 4)[:k], np.float32)
     cache = {} if cache is None else cache        # decoded textures, shared by both hands
@@ -114,8 +114,11 @@ def composite(game, compmat, target_vmat, seed=0, wear=0.1, size=1024, seed_alt=
         return sample(t, uu, vv)
 
     H = W = int(size)
-    u = ((np.arange(W, dtype=np.float32) + 0.5) / W)[None, :].repeat(H, 0)
-    v = ((np.arange(H, dtype=np.float32) + 0.5) / H)[:, None].repeat(W, 1)
+    r0, r1 = rows or (0, H)
+    last = min(H, r1 + 2) if r1 < H else H                          # more rows for the derivatives
+    Hb = last - r0
+    u = ((np.arange(W, dtype=np.float32) + 0.5) / W)[None, :].repeat(Hb, 0)
+    v = ((np.arange(r0, last, dtype=np.float32) + 0.5) / H)[:, None].repeat(W, 1)
     texel = 1.0 / W
     k5625 = 0.00048828125 / texel
     wearp = f("g_fWearProgress")
@@ -139,7 +142,7 @@ def composite(game, compmat, target_vmat, seed=0, wear=0.1, size=1024, seed_alt=
 
     def wlast(fmt, as_bool=False):
         """value of the last layer with weight > 0 (times its weight): how the shader carries a few values."""
-        out = np.zeros((H, W), np.float32)
+        out = np.zeros((Hb, W), np.float32)
         for i in range(4):
             x = _num(P.get(fmt % (i + 1), 0.0))
             out = np.where(on[i], (float(x != 0.0) if as_bool else x * Wl[i]), out)
@@ -179,7 +182,7 @@ def composite(game, compmat, target_vmat, seed=0, wear=0.1, size=1024, seed_alt=
 
     # tint ID: eight bins, each smoothed over the 3x3 neighbourhood as the shader does
     tid = tex("g_tTintId")
-    tw = [np.zeros((H, W), np.float32) for _ in range(8)]
+    tw = [np.zeros((Hb, W), np.float32) for _ in range(8)]
     if tid is not None:
         th, tw_ = tid.shape[:2]
         idx = []
@@ -216,8 +219,8 @@ def composite(game, compmat, target_vmat, seed=0, wear=0.1, size=1024, seed_alt=
         h9716 = pa
 
     # tint colours
-    acc_rgb = np.zeros((H, W, 3), np.float32)
-    acc_a = np.zeros((H, W), np.float32)
+    acc_rgb = np.zeros((Hb, W, 3), np.float32)
+    acc_a = np.zeros((Hb, W), np.float32)
     for k in range(8):
         c = vec("g_vId%dColor" % (k + 1))
         acc_rgb += (c[:3] * c[3])[None, None, :] * tw[k][..., None]
@@ -277,7 +280,7 @@ def composite(game, compmat, target_vmat, seed=0, wear=0.1, size=1024, seed_alt=
         surf_mask = Surf[..., 3] if respects else np.maximum(Surf[..., 3], cov)
         sub_mask = Sub[..., 3] if respects else np.maximum(Sub[..., 3], cov)
     else:
-        cov = np.zeros((H, W), np.float32)
+        cov = np.zeros((Hb, W), np.float32)
         sub_t, sub_a, surf_t, surf_a = tint, tint_a, tint, tint_a
         surf_mask = Surf[..., 3] if respects else np.maximum(Surf[..., 3], 0.0)
         sub_mask = Sub[..., 3] if respects else np.maximum(Sub[..., 3], 0.0)
@@ -393,7 +396,8 @@ def composite(game, compmat, target_vmat, seed=0, wear=0.1, size=1024, seed_alt=
                               mix(mix(c_bevel, c_bevel_burn, c129), c98, (to_sub * (1.0 - e224))[..., None]),
                               e108[..., None]), bevel[..., None]),
                  grime_rgb, g134[..., None])
-    return {"albedo": sat(albedo).astype(np.float32), "normal": normal.astype(np.float32),
-            "rough": sat(rough2[..., 0]).astype(np.float32), "aniso": sat(rough2[..., 1]).astype(np.float32),
-            "metal": sat(metal).astype(np.float32), "cloth": sat(cloth).astype(np.float32),
-            "ao": sat(ao).astype(np.float32), "sheen": f("g_flSheenScale") or 0.667}
+    s_ = slice(0, r1 - r0)
+    return {"albedo": sat(albedo[s_]).astype(np.float32), "normal": normal[s_].astype(np.float32),
+            "rough": sat(rough2[s_][..., 0]).astype(np.float32), "aniso": sat(rough2[s_][..., 1]).astype(np.float32),
+            "metal": sat(metal[s_]).astype(np.float32), "cloth": sat(cloth[s_]).astype(np.float32),
+            "ao": sat(ao[s_]).astype(np.float32), "sheen": f("g_flSheenScale") or 0.667}

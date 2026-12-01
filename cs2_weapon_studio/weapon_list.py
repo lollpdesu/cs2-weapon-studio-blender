@@ -25,6 +25,7 @@ WEAPONS = {
     'revolver': ('R8 Revolver', 'revolver', 'weapon_revolver', 'PISTOLS'),
     'tec9': ('Tec-9', 'tec9', 'weapon_tec9', 'PISTOLS'),
     'usp_silencer': ('USP-S', 'usp_silencer', 'weapon_usp_silencer', 'PISTOLS'),
+    'taser': ('Zeus x27', 'taser', 'weapon_taser', 'PISTOLS'),       # one model (stored as "body_hd")
     # SMGs
     'mac10': ('MAC-10', 'mac10', 'weapon_mac10', 'SMGS'),
     'mp5sd': ('MP5-SD', 'mp5sd', 'weapon_mp5sd', 'SMGS'),
@@ -78,6 +79,14 @@ WEAPONS = {
 }
 
 
+# Reload parts that lie next to the gun in the model's rest pose, by the bones they hang on: the import leaves them out.
+LOOSE_PARTS = {
+    'revolver': ("loader_handle", "loader_holder"),             # the speedloader
+    'nova': ("shell",),                                         # inside the stock
+    'xm1014': ("shell1", "shell2", "shell3", "shell4"),
+}
+
+
 def display(key):
     return WEAPONS[key][0]
 
@@ -92,6 +101,11 @@ def icon_path(key):
 
 def is_knife(key):
     return WEAPONS[key][3] == 'KNIVES'
+
+
+def one_model(key):
+    """Knives and the Zeus have a single model, the other weapons a CS2 and a legacy one."""
+    return is_knife(key) or key == 'taser'
 
 
 def in_category(cat):
