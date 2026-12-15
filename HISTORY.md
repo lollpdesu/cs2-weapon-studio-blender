@@ -2,6 +2,14 @@
 
 Changes in each version of CS2 Weapon Studio, newest first.
 
+## 2.2.1 (2026-12-15)
+
+**Fixed**
+- A charm imported after deleting another one could start with its bones bent toward where the old weapon was, because the new charm took over the old one's swing. Charms now start at rest and never carry over the swing of a charm that had the same name.
+
+**Changed**
+- [NOTICE](NOTICE) adds a third term under section 7 of the GPL: a modified version, or any work with code from this add-on, has to say "Based on CS2 Weapon Studio by Lollp" with a link to this repository, in its README and in its release notes.
+
 ## 2.2.0 (2026-12-15)
 
 **Changed**

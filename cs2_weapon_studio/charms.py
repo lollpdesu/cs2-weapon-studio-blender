@@ -217,6 +217,7 @@ def import_charm(context, game, weapon, charm, offset=None, pattern=0, sticker=N
         custom = offset is not None and any(abs(v) > 1e-6 for v in offset)
         settle(weapon, arm, *_mount(m), SNAP_CUSTOM if custom else SNAP_DEFAULT)
 
+    reset_pose(arm)
     arm["cs2_charm"] = model_path
     arm["cs2_perfect_world"] = bool(getattr(game, "perfect_world", False))
     arm["cs2_charm_name"] = name
@@ -276,7 +277,15 @@ SUBSTEPS = 6
 SLOSH_RATE, SLOSH_DAMPING, SLOSH_GAIN = 1.8, 0.12, 1.4       # swings per second, share of the critical damping, push
 SLOSH_MOST = 0.45             # the surface breaks up beyond this
 ITERATIONS = 4
-_STATE = {}          # armature name -> dict(frame, points, previous points, per-frame cache)
+_STATE = {}          # armature name -> dict(ptr, frame, points, previous points, per-frame cache)
+
+
+def reset_pose(arm):
+    """The charm's bones at rest, and no swing carried over: a new charm often gets the name of one deleted before,
+    and its saved swing (points where that weapon was) would bend the new charm's bones."""
+    _STATE.pop(arm.name, None)
+    for pb in arm.pose.bones:
+        pb.matrix_basis = Matrix.Identity(4)
 
 
 def add_physics(context, arm, mesh_obj):
@@ -367,7 +376,8 @@ def _pose(arm, arm_mw, p3, p4):
 def _reset(arm, arm_mw, gravity=1.0, fps=24.0):
     """Start state: the charm already hanging still under gravity (settled from its model pose)."""
     pin, p3, p4 = _rest_points(arm_mw, arm)
-    st = {"frame": None, "p": (p3.copy(), p4.copy()), "q": (p3.copy(), p4.copy()), "cache": {}, "rel": {}}
+    st = {"ptr": arm.as_pointer(), "frame": None, "p": (p3.copy(), p4.copy()), "q": (p3.copy(), p4.copy()),
+          "cache": {}, "rel": {}}
     lengths = ((p3 - pin).length, (p4 - p3).length)
     if gravity > 0.0:
         for _ in range(400):
@@ -409,6 +419,8 @@ def update(scene, depsgraph=None):
         ev = arm.evaluated_get(depsgraph) if depsgraph is not None else arm
         arm_mw = ev.matrix_world.copy()
         st = _STATE.get(arm.name)
+        if st is not None and st.get("ptr") != arm.as_pointer():
+            st = None                                  # saved for another armature that had this name
         if part > 1e-4:
             if st is not None:
                 _between(arm, arm_mw, st, frame, part)

@@ -1,7 +1,7 @@
 bl_info = {
     "name": "CS2 Weapon Studio",
     "author": "Lollp",
-    "version": (2, 2, 0),
+    "version": (2, 2, 1),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > CS2 Studio, Properties > Material > CS2 Studio Sticker",
     "description": "CS2 weapons, skins (wear and pattern), StatTrak, name tags and stickers from the game files and inspect links",
