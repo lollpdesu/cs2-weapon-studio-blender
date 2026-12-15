@@ -24,6 +24,13 @@ Additional terms under section 7 of the GNU General Public License v3
    title, in the "name" field of blender_manifest.toml and in its README,
    and its own add-on id in the "id" field of blender_manifest.toml.
 
+3. Credit (section 7b). A modified version, and any other work that
+   contains code from CS2 Weapon Studio, must state
+   "Based on CS2 Weapon Studio by Lollp" with a link to
+   https://github.com/lollpdesu/cs2-weapon-studio-blender
+   in its README, or on the main page that describes it, and in the notes
+   of each of its releases.
+
 These terms apply to all files of CS2 Weapon Studio except third-party code
 under its own license.
 

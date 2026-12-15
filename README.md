@@ -223,6 +223,6 @@ Each material gets the node group *CS2 Weather* in front of its Principled BSDF 
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). [NOTICE](NOTICE) adds two terms under section 7 of the GPL: a modified version may not use the name "CS2 Weapon Studio", and it has to carry its own name and add-on id. The bundled SourceIO subset in `cs2_weapon_studio/sourceio/` is MIT licensed by REDxEYE, see its own LICENSE file.
+GPL-3.0-or-later, see [LICENSE](LICENSE). [NOTICE](NOTICE) adds terms under section 7 of the GPL: a modified version may not use the name "CS2 Weapon Studio" and has to carry its own name and add-on id. A modified version, or any work with code from this add-on, also has to say "Based on CS2 Weapon Studio by Lollp" with a link to this repository, in its README and in its release notes. The bundled SourceIO subset in `cs2_weapon_studio/sourceio/` is MIT licensed by REDxEYE, see its own LICENSE file.
 
 Versions 1.0.0 to 2.1.1 were released under the MIT License. On 2026-12-15 the add-on switched to GPL-3.0-or-later. The releases of those versions were taken down and the commit history was reset. 2.2.0 has the same code as 2.1.1 under the new license. Copies of the old versions downloaded before the switch stay under MIT. [HISTORY.md](HISTORY.md) lists the changes of every version, the old ones included.
