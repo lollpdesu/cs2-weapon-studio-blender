@@ -214,6 +214,10 @@ Each material gets the node group *CS2 Weather* in front of its Principled BSDF 
 * The game sets the **frost** amount itself on maps with frost, lets it grow in and melts it near heat. **Frost** is the settled state, fitted to the game's albedo, roughness and lit views of a frozen map. The frost's bluish shading and sun glow belong to the game's lighting and are left out, and Blender's sheen stands in for the game's cloth shading.
 * The agents' **upper-arm twist bones** follow the upper arm without twisting. The forearm twist is copied from the game.
 
+## Roadmap
+
+Planned features are listed in [ROADMAP.md](ROADMAP.md).
+
 ## Credits
 
 * Reading the game files uses part of **[SourceIO](https://github.com/REDxEYE/SourceIO)** by REDxEYE (MIT License, see `cs2_weapon_studio/sourceio/LICENSE`): its native helper library (VPK reader, BCn texture decoding, LZ4/Zstd, meshoptimizer decoding) and its binary KeyValues3 reader.
