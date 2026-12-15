@@ -1,0 +1,34 @@
+CS2 Weapon Studio
+Copyright (C) 2026 Lollp
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option)
+any later version, with the additional terms below.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License in the
+LICENSE file for more details.
+
+
+Additional terms under section 7 of the GNU General Public License v3
+
+1. Name (section 7e). This license grants no right to use the name
+   "CS2 Weapon Studio", or a confusingly similar name, as the name of a
+   modified version, or to present a modified version as made or endorsed
+   by Lollp.
+
+2. Marking of modified versions (section 7c). A modified version must be
+   marked as different from the original. It must use its own name in its
+   title, in the "name" field of blender_manifest.toml and in its README,
+   and its own add-on id in the "id" field of blender_manifest.toml.
+
+These terms apply to all files of CS2 Weapon Studio except third-party code
+under its own license.
+
+
+Third-party code
+
+The add-on's sourceio folder is a subset of SourceIO by REDxEYE, under the
+MIT License. See the LICENSE file in that folder.
