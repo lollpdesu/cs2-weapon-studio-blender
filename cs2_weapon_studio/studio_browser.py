@@ -118,10 +118,22 @@ def _finish_label(name, kit):
     m = re.search(r"phase_?(\d)", k)
     if m:
         return "%s (Phase %s)" % (name, m.group(1))
-    for key, label in _PHASES:
-        if key in k:
-            return "%s (%s)" % (name, label)
+    # the gems belong to the Doppler finishes ("Emerald" is also a plain finish of the CZ75-Auto, Dual Berettas, SCAR-20)
+    if "doppler" in name.lower():
+        for key, label in _PHASES:
+            if key in k:
+                return "%s (%s)" % (name, label)
     return name
+
+
+def _released(game):
+    """(paint kit, weapon class) of every finish that exists as an item: each is in a collection or a drop list as
+    "[paint kit]weapon_class". The game also has inventory pictures of finishes on weapons that never got them
+    (AWP | Full Stop, Glock-18 | Case Hardened ...)."""
+    import re
+    raw = game.read("scripts/items/items_game.txt") or b""
+    return {(m.group(1).decode().lower(), m.group(2).decode().lower())
+            for m in re.finditer(rb'"\[([A-Za-z0-9_\-]+)\](weapon_[a-z0-9_]+)"', raw)}
 
 
 def _catalog(context):
@@ -140,6 +152,7 @@ def _catalog(context):
         if kit and kit[0]:
             by_name.setdefault(kit[0].lower(), int(pid))
     names = data.get("paint_names") or {}
+    released = _released(game)
     classes = sorted(((info[2].lower(), k) for k, info in wl.WEAPONS.items()), key=lambda c: -len(c[0]))
     skins = []
     for k, info in wl.WEAPONS.items():
@@ -157,6 +170,9 @@ def _catalog(context):
                 continue
             info = wl.WEAPONS[k]
             kit_name = base[len(cls_name) + 1:]
+            # guns only: knife finishes come from the knife lists, which name them differently
+            if not wl.is_knife(k) and (kit_name, cls_name) not in released:
+                break
             r = "unusual" if wl.is_knife(k) else cd.skin_rarity(data, info[2], pid)
             skins.append({"key": k, "pid": pid, "name": _finish_label(names.get(str(pid), kit_name), kit_name),
                           "weapon": info[0], "cat": info[3], "icon": path, "rarity": r,

@@ -2,6 +2,12 @@
 
 Changes in each version of CS2 Weapon Studio, newest first.
 
+## 2.2.2 (2026-12-16)
+
+**Fixed**
+- The skin browser listed 19 gun skins that don't exist in the game, such as AWP | Full Stop, Glock-18 | Case Hardened and Nova | Silver. The game has inventory pictures for them, but no collection or drop list contains them. A gun skin is now listed only when the game has it in a collection or a drop list. Compared with csgoskins.gg, every weapon now has the same skins.
+- The plain Emerald finish of the CZ75-Auto, Dual Berettas and SCAR-20 was called "Emerald (Emerald)".
+
 ## 2.2.1 (2026-12-15)
 
 **Fixed**
