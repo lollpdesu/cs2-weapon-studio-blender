@@ -225,6 +225,10 @@ Planned features are listed in [ROADMAP.md](ROADMAP.md).
 * The sticker slot order follows the community guides by **pinkxzy** on Steam ([CS2](https://steamcommunity.com/sharedfiles/filedetails/?id=3168600963), [legacy](https://steamcommunity.com/sharedfiles/filedetails/?id=2590458348)).
 * Not affiliated with or endorsed by Valve. Counter-Strike and CS2 are trademarks of Valve Corporation. The add-on reads your own game install and contains no game files.
 
+## Support
+
+The add-on is free. If you want to support it, you can buy me a coffee on [Ko-fi](https://ko-fi.com/lollpdesu).
+
 ## License
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). [NOTICE](NOTICE) adds terms under section 7 of the GPL: a modified version may not use the name "CS2 Weapon Studio" and has to carry its own name and add-on id. A modified version, or any work with code from this add-on, also has to say "Based on CS2 Weapon Studio by Lollp" with a link to this repository, in its README and in its release notes. The bundled SourceIO subset in `cs2_weapon_studio/sourceio/` is MIT licensed by REDxEYE, see its own LICENSE file.
