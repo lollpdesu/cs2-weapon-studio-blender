@@ -1,5 +1,9 @@
 # CS2 Weapon Studio for Blender
 
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/lollpdesu)
+
+The add-on is free. If you want to support it, you can buy me a coffee on Ko-fi.
+
 A Blender add-on for building Counter-Strike 2 items from your own game install: weapons and knives with their skins, gloves, stickers and charms, and first-person viewmodels with an agent's arms and the game's animations. Pick finishes from the game's inventory icons, or paste an inspect link and get the item as it is in the game, with its wear, pattern, stickers and charm.
 
 It combines the [CS2 Weapon Importer](https://github.com/lollpdesu/cs2-weapon-importer-blender) and the [CS2 Weapon Sticker Shader](https://github.com/lollpdesu/cs2-weapon-sticker-blender) and adds skins, gloves, charms and viewmodels. All three add-ons can be installed at the same time.
@@ -224,10 +228,6 @@ Planned features are listed in [ROADMAP.md](ROADMAP.md).
 * File layouts, shader expression functions and the decoding of animation clips follow **[ValveResourceFormat / Source 2 Viewer](https://github.com/ValveResourceFormat/ValveResourceFormat)** (MIT License).
 * The sticker slot order follows the community guides by **pinkxzy** on Steam ([CS2](https://steamcommunity.com/sharedfiles/filedetails/?id=3168600963), [legacy](https://steamcommunity.com/sharedfiles/filedetails/?id=2590458348)).
 * Not affiliated with or endorsed by Valve. Counter-Strike and CS2 are trademarks of Valve Corporation. The add-on reads your own game install and contains no game files.
-
-## Support
-
-The add-on is free. If you want to support it, you can buy me a coffee on [Ko-fi](https://ko-fi.com/lollpdesu).
 
 ## License
 
