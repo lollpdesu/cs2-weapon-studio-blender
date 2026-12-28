@@ -38,6 +38,8 @@ WEAPONS = {
     'sg556': ('SG 553', 'sg556'),
     'ssg08': ('SSG 08', 'ssg08'),
     'taser': ('Zeus x27', 'taser'),
+    'c4': ('C4 Explosive', 'c4'),
+    'sticker_backing': ('Sticker Backing', 'sticker_backing'),
     'tec9': ('Tec-9', 'tec9'),
     'ump45': ('UMP-45', 'ump45'),
     'usp_silencer': ('USP-S', 'usp_silencer'),
@@ -84,7 +86,19 @@ SLOT_ORDER = {
     'ump45': {'hd': [3, 2, 1, 0], 'legacy': [3, 2, 1, 0]},  # UMP-45
     'usp_silencer': {'hd': [1, 3, 2, 4, 0], 'legacy': [1, 3, 2, 4, 0]},  # USP-S
     'xm1014': {'hd': [0, 1, 2, 4], 'legacy': [0, 1, 2, 4]},  # XM1014
+    # not in the guide: the game's own order
+    'taser': {'hd': [0, 1, 2, 3, 4], 'legacy': []},  # Zeus x27
+    'c4': {'hd': [0, 1, 2, 3], 'legacy': []},  # C4 Explosive
+    'sticker_backing': {'hd': [0], 'legacy': []},
 }
+
+# The backing of a loose sticker has one place, all of it (its model doesn't say so: the game does it by itself).
+WHOLE = {"index": 0, "legacy": False, "deprecated": False, "x": 0.0, "y": 0.0, "scale": 1.0, "rotation": 0.0, "identifier": ""}
+
+
+def takes_charm(key):
+    """What takes stickers takes a charm, but not the backing of a loose sticker."""
+    return key in WEAPONS and key != 'sticker_backing'
 
 
 def display(key):

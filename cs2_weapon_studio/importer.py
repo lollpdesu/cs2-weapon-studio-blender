@@ -212,6 +212,7 @@ def load_model(game, key):
 def body(model, key, legacy):
     """(name of the embedded mesh, is it the legacy one). Knives and the Zeus have a single model."""
     if ws.one_model(key) or len(model.mesh_names) == 1:
+        # (the bomb's display is a mesh of its own: read_body takes both)
         return model.mesh_names[0], False
     name = "body_legacy" if legacy else "body_hd"
     if name not in model.mesh_names:
@@ -229,11 +230,37 @@ def _stray(m):
     return flat & ((corners < gun.min(0) - 0.01) | (corners > gun.max(0) + 0.01)).any((1, 2))
 
 
-def read_body(model, key, mesh_name):
+def _look(model, m, name):
+    """The mesh with the materials of another material group of the model."""
+    groups = {g.get("m_name"): g.get("m_materials") or [] for g in model.info.get("m_materialGroups") or []}
+    default, wanted = groups.get("default") or [], groups.get(name) or []
+    swap = {a.replace("\\", "/"): b.replace("\\", "/") for a, b in zip(default, wanted)}
+    return dict(m, materials=[swap.get(p, p) for p in m["materials"]])
+
+
+def _with_back(m):
+    """The backing of a loose sticker: its two sides lie in the same place in the game, which never turns it round, and both
+    show the sticker. Here the back lies a hair behind the front: plain paper with the logo the right way round."""
+    back = m["normals"][:, 1] < 0.0
+    m = dict(m, positions=m["positions"].copy(), uv0=m["uv0"].copy(), uv1=m["uv1"].copy())
+    m["positions"][back, 1] -= 0.02
+    m["uv0"][back, 0] = 1.0 - m["uv0"][back, 0]
+    m["uv1"][back] -= 8.0                           # far from where the sticker is
+    return m
+
+
+def read_body(model, key, mesh_name, armature=False):
     """The embedded mesh `mesh_name`, without the weapon's loose reload parts and stray triangles."""
+    if key == 'c4':
+        from .charms import _merged_mesh
+        return _merged_mesh(model)
     m = model.mesh(mesh_name)
+    if key == ws.BACKING:
+        return _with_back(m)
+    if key in ws.LOOKS:
+        m = _look(model, m, ws.LOOKS[key])
     drop = _stray(m)
-    bones = [i for i, n in enumerate(m["bone_names"]) if n in ws.LOOSE_PARTS.get(key, ())]
+    bones = [i for i, n in enumerate(m["bone_names"]) if n in ws.loose_parts(key, armature)]
     if bones and m["bone_idx"] is not None:
         loose = (m["bone_w"] * np.isin(m["bone_idx"], bones)).sum(1) > 0.5
         drop |= loose[m["triangles"]].all(1)
@@ -292,7 +319,7 @@ def import_weapon(context, game, key, legacy=False, stattrak=False, kills=0, nam
     name = ws.display(key)
     model = load_model(game, key)
     mesh_name, legacy = body(model, key, legacy)
-    m = read_body(model, key, mesh_name)
+    m = read_body(model, key, mesh_name, armature)
 
     coll = new_collection(context, name)
     weapon = bpy.data.objects.new(name, body_mesh(game, name, m, painted, prefer_substrate))
@@ -301,18 +328,23 @@ def import_weapon(context, game, key, legacy=False, stattrak=False, kills=0, nam
     # recognised by the CS2 Weapon Sticker add-on
     weapon["cs2_weapon"] = key
     weapon["cs2_legacy_model"] = legacy
+    weapon["cs2_small_glitter"] = False
     from . import weapon_layer
     weapon_layer.setup_gap_materials(weapon)       # invisible until stickers run across it
 
     created = [weapon]
     if armature:
-        arm = _build_armature(context, coll, model, name + " Armature", ws.LOOSE_PARTS.get(key, ()))
+        arm = _build_armature(context, coll, model, name + " Armature", ws.loose_parts(key, True))
         arm.location = context.scene.cursor.location
         weapon.parent = arm
         _skin(weapon, arm, m)
         created.insert(0, arm)
     else:
         weapon.location = context.scene.cursor.location
+    if ws.is_utility(key):
+        from . import utility
+        utility.finish(game, weapon, arm if armature else None, m)
+        created += [o for o in coll.objects if weapon.name in (o.get("cs2_molotov_part"), o.get("cs2_wire_part"))]
     for wanted, kind in ((stattrak, 'STATTRAK'), (nametag, 'NAMETAG')):
         obj = add_module(game, weapon, kind, kills, text, model) if wanted else None
         if obj is not None:

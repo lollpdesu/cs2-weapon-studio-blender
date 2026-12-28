@@ -6,6 +6,8 @@ import unicodedata
 # names players use that aren't part of the weapon's own name
 ALIASES = {
     "deagle": "deagle", "elite": "dualies", "hkp2000": "p2k", "ssg08": "scout", "sg556": "krieg", "taser": "taser",
+    "hegrenade": "he frag nade", "flashbang": "flash nade", "smokegrenade": "smoke nade silver blue", "smokegrenade_t": "smoke nade orange", "decoy": "nade",
+    "molotov": "molly fire nade", "incgrenade": "inc molly fire nade", "c4": "bomb", "sticker_backing": "loose sticker card paper square", "healthshot": "health shot syringe", "defuser": "defuser bomb pliers", "multimeter": "defuse kit bomb wires cable meter",
     "g3sg1": "auto", "scar20": "auto", "knife_butterfly": "bfk", "sawedoff": "sawed off",
 }
 

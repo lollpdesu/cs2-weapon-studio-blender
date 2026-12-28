@@ -39,3 +39,7 @@ Third-party code
 
 The add-on's sourceio folder is a subset of SourceIO by REDxEYE, under the
 MIT License. See the LICENSE file in that folder.
+
+The desktop program contains Avalonia, SkiaSharp, ValveResourceFormat and other
+libraries under their own licenses. They are listed with their full texts in
+app/licenses/THIRD-PARTY-LICENSES.txt, and in the program under Help > Licenses.

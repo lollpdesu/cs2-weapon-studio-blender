@@ -1,0 +1,277 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="CS2WeaponStudio.App"
+             RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <!-- mid grays in the manner of Blender's interface; the item rarities are the only colours -->
+    <SolidColorBrush x:Key="AppBg" Color="#232323"/>
+    <SolidColorBrush x:Key="BarBg" Color="#1c1c1c"/>
+    <SolidColorBrush x:Key="PanelBg" Color="#2c2c2c"/>
+    <SolidColorBrush x:Key="HeadBg" Color="#353535"/>
+    <SolidColorBrush x:Key="SideBg" Color="#282828"/>
+    <SolidColorBrush x:Key="Edge" Color="#181818"/>
+    <SolidColorBrush x:Key="EdgeLight" Color="#3c3c3c"/>
+    <SolidColorBrush x:Key="Text1" Color="#e2e2e2"/>
+    <SolidColorBrush x:Key="Text2" Color="#b2b2b2"/>
+    <SolidColorBrush x:Key="Text3" Color="#919191"/>
+
+    <CornerRadius x:Key="ControlCornerRadius">3</CornerRadius>
+    <CornerRadius x:Key="OverlayCornerRadius">4</CornerRadius>
+    <Thickness x:Key="TextControlThemePadding">6,3,6,3</Thickness>
+    <x:Double x:Key="TextControlThemeMinHeight">24</x:Double>
+
+    <SolidColorBrush x:Key="TextControlBackground" Color="#1d1d1d"/>
+    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#212121"/>
+    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#191919"/>
+    <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="#262626"/>
+    <SolidColorBrush x:Key="TextControlBorderBrush" Color="#1d1d1d"/>
+    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#3a3a3a"/>
+    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#7a7a7a"/>
+    <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="#262626"/>
+    <SolidColorBrush x:Key="TextControlForeground" Color="#e6e6e6"/>
+    <SolidColorBrush x:Key="TextControlForegroundFocused" Color="#ffffff"/>
+    <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#7e7e7e"/>
+    <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#7e7e7e"/>
+    <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#868686"/>
+
+    <SolidColorBrush x:Key="ButtonBackground" Color="#454545"/>
+    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#505050"/>
+    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#3a3a3a"/>
+    <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="#333333"/>
+    <SolidColorBrush x:Key="ButtonForeground" Color="#e6e6e6"/>
+    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#ffffff"/>
+    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#ffffff"/>
+    <SolidColorBrush x:Key="ButtonForegroundDisabled" Color="#707070"/>
+    <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent"/>
+    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent"/>
+    <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent"/>
+
+    <SolidColorBrush x:Key="ComboBoxBackground" Color="#454545"/>
+    <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#505050"/>
+    <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#3a3a3a"/>
+    <SolidColorBrush x:Key="ComboBoxBackgroundUnfocused" Color="#454545"/>
+    <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="Transparent"/>
+    <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="Transparent"/>
+    <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="Transparent"/>
+    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#2a2a2a"/>
+    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#161616"/>
+    <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="#3e3e3e"/>
+    <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#4a4a4a"/>
+    <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#545454"/>
+
+    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#2b2b2b"/>
+    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#161616"/>
+    <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#454545"/>
+    <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="#3a3a3a"/>
+    <SolidColorBrush x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" Color="#8a8a8a"/>
+    <SolidColorBrush x:Key="ToolTipBackground" Color="#2b2b2b"/>
+    <SolidColorBrush x:Key="ToolTipForeground" Color="#e0e0e0"/>
+    <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#161616"/>
+    <SolidColorBrush x:Key="ScrollBarThumbFill" Color="#4a4a4a"/>
+    <SolidColorBrush x:Key="ScrollBarThumbFillPointerOver" Color="#5a5a5a"/>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark" Accent="#FF8A8A8A" RegionColor="#FF232323" AltHigh="#FF000000"
+                               ChromeMediumLow="#FF2C2C2C" ChromeMedium="#FF333333" ChromeLow="#FF282828"
+                               ChromeHigh="#FF4A4A4A" ListLow="#FF333333" ListMedium="#FF3C3C3C"/>
+      </FluentTheme.Palettes>
+    </FluentTheme>
+
+    <!-- text -->
+    <Style Selector="TextBlock.head">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="#dedede"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="Foreground" Value="{StaticResource Text2}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="HorizontalAlignment" Value="Right"/>
+      <Setter Property="Margin" Value="0,0,10,0"/>
+    </Style>
+    <Style Selector="TextBlock.soft">
+      <Setter Property="Foreground" Value="{StaticResource Text2}"/>
+    </Style>
+    <Style Selector="TextBlock.muted">
+      <Setter Property="Foreground" Value="{StaticResource Text3}"/>
+    </Style>
+
+    <!-- buttons -->
+    <Style Selector="Button">
+      <Setter Property="CornerRadius" Value="3"/>
+      <Setter Property="Padding" Value="10,3"/>
+      <Setter Property="MinHeight" Value="24"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="#cfcfcf"/>
+      <Setter Property="Foreground" Value="#151515"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#e0e0e0"/>
+      <Setter Property="Foreground" Value="#000000"/>
+    </Style>
+    <Style Selector="Button.primary:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="#b5b5b5"/>
+      <Setter Property="Foreground" Value="#000000"/>
+    </Style>
+    <Style Selector="Button.primary:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="#3a3a3a"/>
+      <Setter Property="Foreground" Value="#787878"/>
+    </Style>
+    <Style Selector="Button.flat, ToggleButton.flat">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{StaticResource Text2}"/>
+      <Setter Property="Padding" Value="4,2"/>
+      <Setter Property="MinHeight" Value="0"/>
+    </Style>
+    <Style Selector="Button.flat:pointerover /template/ ContentPresenter, ToggleButton.flat:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#404040"/>
+      <Setter Property="Foreground" Value="#ffffff"/>
+    </Style>
+    <Style Selector="ToggleButton.flat:checked /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{StaticResource Text2}"/>
+    </Style>
+    <Style Selector="Button.link">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="#cfcfcf"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="MinHeight" Value="0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="Button.link:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="#ffffff"/>
+    </Style>
+    <Style Selector="Button.link TextBlock">
+      <Setter Property="TextDecorations" Value="Underline"/>
+    </Style>
+
+    <!-- enum rows (Blender's joined buttons) and the workspace tabs -->
+    <Style Selector="Border.segmented">
+      <Setter Property="HorizontalAlignment" Value="Left"/>
+    </Style>
+    <Style Selector="Border.segmented > StackPanel">
+      <Setter Property="Spacing" Value="1"/>
+    </Style>
+    <Style Selector="ToggleButton.seg">
+      <Setter Property="Background" Value="#3e3e3e"/>
+      <Setter Property="Foreground" Value="#d6d6d6"/>
+      <Setter Property="Padding" Value="10,3"/>
+      <Setter Property="MinHeight" Value="24"/>
+      <Setter Property="MinWidth" Value="54"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style Selector="ToggleButton.seg:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#484848"/>
+      <Setter Property="Foreground" Value="#ffffff"/>
+    </Style>
+    <Style Selector="ToggleButton.seg:checked /template/ ContentPresenter">
+      <Setter Property="Background" Value="#6c6c6c"/>
+      <Setter Property="Foreground" Value="#ffffff"/>
+    </Style>
+    <Style Selector="Border.tabs ToggleButton.seg">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="#a8a8a8"/>
+      <Setter Property="CornerRadius" Value="3"/>
+      <Setter Property="Padding" Value="12,2"/>
+      <Setter Property="MinHeight" Value="22"/>
+      <Setter Property="MinWidth" Value="0"/>
+    </Style>
+    <Style Selector="Border.tabs ToggleButton.seg:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#2e2e2e"/>
+      <Setter Property="Foreground" Value="#ffffff"/>
+    </Style>
+    <Style Selector="Border.tabs ToggleButton.seg:checked /template/ ContentPresenter">
+      <Setter Property="Background" Value="#3a3a3a"/>
+      <Setter Property="Foreground" Value="#ffffff"/>
+    </Style>
+
+    <!-- inputs -->
+    <Style Selector="NumericUpDown">
+      <Setter Property="ShowButtonSpinner" Value="False"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="MinHeight" Value="24"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="NumericUpDown /template/ TextBox#PART_TextBox">
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="ComboBox">
+      <Setter Property="MinHeight" Value="24"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Padding" Value="8,2,6,2"/>
+    </Style>
+    <Style Selector="CheckBox">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="MinHeight" Value="22"/>
+      <Setter Property="MinWidth" Value="0"/>
+      <Setter Property="Padding" Value="7,0,0,0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Foreground" Value="#dadada"/>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Grid ColumnDefinitions="Auto,*" Background="Transparent">
+            <Border x:Name="Box" Width="16" Height="16" CornerRadius="3" BorderThickness="1" BorderBrush="#555555" Background="#1d1d1d" VerticalAlignment="Center">
+              <Path x:Name="Mark" Data="M3.2,7.2 L5.9,9.9 L10.8,4.3" Stroke="#1a1a1a" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" IsVisible="False"/>
+            </Border>
+            <ContentPresenter x:Name="PART_ContentPresenter" Grid.Column="1" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}" Margin="{TemplateBinding Padding}" VerticalContentAlignment="Center"/>
+          </Grid>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="CheckBox:pointerover">
+      <Setter Property="Foreground" Value="#ffffff"/>
+    </Style>
+    <Style Selector="CheckBox:pointerover /template/ Border#Box">
+      <Setter Property="BorderBrush" Value="#7a7a7a"/>
+      <Setter Property="Background" Value="#242424"/>
+    </Style>
+    <Style Selector="CheckBox:checked /template/ Border#Box">
+      <Setter Property="BorderBrush" Value="#d4d4d4"/>
+      <Setter Property="Background" Value="#d4d4d4"/>
+    </Style>
+    <Style Selector="CheckBox:checked:pointerover /template/ Border#Box">
+      <Setter Property="BorderBrush" Value="#e8e8e8"/>
+      <Setter Property="Background" Value="#e8e8e8"/>
+    </Style>
+    <Style Selector="CheckBox:checked /template/ Path#Mark">
+      <Setter Property="IsVisible" Value="True"/>
+    </Style>
+    <Style Selector="CheckBox:disabled">
+      <Setter Property="Opacity" Value="0.45"/>
+    </Style>
+    <Style Selector="MenuItem">
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+
+    <!-- panels -->
+    <Style Selector="Border.panel">
+      <Setter Property="Background" Value="{StaticResource PanelBg}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource Edge}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="4"/>
+    </Style>
+    <Style Selector="Border.panelhead">
+      <Setter Property="Background" Value="{StaticResource HeadBg}"/>
+      <Setter Property="CornerRadius" Value="4,4,0,0"/>
+      <Setter Property="Padding" Value="6,3,6,3"/>
+      <Setter Property="MinHeight" Value="26"/>
+    </Style>
+  </Application.Styles>
+</Application>

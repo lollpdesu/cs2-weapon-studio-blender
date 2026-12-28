@@ -248,13 +248,14 @@ def _charm_items(self, context):
             data = None
         kcs = (data or {}).get("keychains") or {}
         seen = set()
-        for kid, kc in sorted(kcs.items(), key=lambda kv: kv[1][0].lower()):
+        for kid, kc in sorted(kcs.items(), key=lambda kv: int(kv[0])):
             # souvenir highlight charms share their base charm's model: list the model once
             key = (kc[1], kc[2])
             if key in seen:
                 continue
             seen.add(key)
             _CHARM_ITEMS.append((kid, kc[0], kc[1].rsplit("/", 1)[-1]))
+        _CHARM_ITEMS.sort(key=lambda c: c[1].lower())
     return _CHARM_ITEMS or [("NONE", "No charms found", "")]
 
 
@@ -529,7 +530,7 @@ def _weapon_of(obj):
     """The weapon object for the active object: itself, the parent of a StatTrak/name tag module, or the
     weapon mesh of an imported armature (with an armature the modules hang on its bones)."""
     while obj is not None:
-        if obj.get("cs2_weapon") or obj.get("cs2_glove"):
+        if obj.get("cs2_weapon") or obj.get("cs2_glove") or obj.get("cs2_trophy"):
             return obj
         held = obj.get("cs2_viewmodel_weapon")          # a viewmodel rig: the weapon it holds
         if isinstance(held, bpy.types.Object) and held.name in bpy.data.objects:
@@ -652,10 +653,19 @@ class CS2STUDIO_PT_weapons(Panel):
                 row.prop(p, "cs2_path", text="")
                 row.operator(br.CS2STUDIO_OT_detect_cs2.bl_idname, text="", icon='VIEWZOOM')
             return
-        row = layout.row()
+        row = layout.row(align=True)
         row.scale_y = 1.6
         here = context.workspace is not None and context.workspace.get("cs2_studio") is not None
-        row.operator("cs2studio.open_studio", icon='WORKSPACE', text="Reset Layout" if here else "Open CS2 Studio")
+        # the program first; the small button opens (or lays out anew) the CS2 Studio layout in Blender
+        row.operator("cs2studio.open_program", icon='WINDOW', text="Open CS2 Studio")
+        row.operator("cs2studio.open_studio", icon='FILE_REFRESH' if here else 'WORKSPACE', text="")
+        from . import look, repair
+        repair.draw(layout, always=False, narrow=True)
+        look.draw(layout, context, narrow=True)
+        from . import agent
+        whole = agent.selected(context, viewmodels=True)
+        if whole is not None:
+            agent.draw(layout, context, whole)
         layout.operator(CS2STUDIO_OT_spawn_weapon.bl_idname, icon='IMPORT')
         st = context.window_manager.cs2studio_weapons
         box = layout.box()
@@ -665,7 +675,9 @@ class CS2STUDIO_PT_weapons(Panel):
         row.prop(st, "link_stickers", toggle=True)
         row.prop(st, "link_charms", toggle=True)
         row.prop(st, "link_armature", toggle=True, icon='ARMATURE_DATA', text="")
-        row.prop(st, "link_viewmodel", toggle=True, icon='USER', text="")
+        from . import viewmodel
+        if viewmodel.BUILD_HERE:
+            row.prop(st, "link_viewmodel", toggle=True, icon='USER', text="")
         col.prop(st, "link_model", text="")
         col.prop(st, "link_perfect_world", toggle=True, icon='WORLD')
         res = col.row(align=True)
@@ -676,7 +688,7 @@ class CS2STUDIO_PT_weapons(Panel):
         sub.operator(CS2STUDIO_OT_import_link.bl_idname, text="Import", icon='IMPORT')
 
         weapon = _weapon_of(context.active_object)
-        if weapon is None:
+        if weapon is None or whole is not None and weapon.get("cs2_glove"):       # (the agent's box has their gloves)
             return
         box = layout.box()
         box.label(text=weapon.name, icon='OBJECT_DATA')
@@ -698,6 +710,10 @@ class CS2STUDIO_PT_weapons(Panel):
             row.prop(weapon, "cs2studio_float_unlocked", text="",
                      icon='UNLOCKED' if weapon.cs2studio_float_unlocked else 'LOCKED')
             col.prop(weapon, "cs2studio_seed")
+        from . import glitter, trophy, utility
+        utility.draw(col, weapon)
+        trophy.draw(col, weapon)
+        glitter.draw(col, weapon)
         weather.draw(box, weapon)               # after the wear, as in the studio
         if weapon.get("cs2_weapon") in wl.WEAPONS:
             ui = context.window_manager.cs2studio_ui
@@ -711,6 +727,9 @@ class CS2STUDIO_PT_weapons(Panel):
             row.prop(arm.cs2studio_charm, "physics", toggle=True)
             owner, name = charm_field(weapon, arm)
             col.prop(owner, name, text="Pattern")
+            if charms.takes_answer(arm):
+                col.row(align=True).prop(arm.cs2studio_charm, "answer", expand=True)
+                col.prop(arm.cs2studio_charm, "answer_shown", slider=True)
             if arm.cs2studio_charm.physics:
                 row = col.row(align=True)
                 row.prop(arm.cs2studio_charm, "damping", slider=True)

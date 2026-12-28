@@ -1,0 +1,684 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:CS2WeaponStudio"
+        xmlns:ui="clr-namespace:CS2WeaponStudio.Ui"
+        xmlns:v="clr-namespace:CS2WeaponStudio.View3D"
+        x:Class="CS2WeaponStudio.MainWindow"
+        x:DataType="local:MainWindow"
+        Title="CS2 Weapon Studio" Width="1500" Height="940" MinWidth="1180" MinHeight="720"
+        Background="{StaticResource AppBg}" FontSize="12">
+  <Window.Styles>
+    <!-- menu bar -->
+    <Style Selector="Menu > MenuItem">
+      <Setter Property="Padding" Value="9,4"/>
+      <Setter Property="Foreground" Value="#d0d0d0"/>
+    </Style>
+    <Style Selector="Menu > MenuItem:pointerover /template/ Border#PART_LayoutRoot, Menu > MenuItem:open /template/ Border#PART_LayoutRoot">
+      <Setter Property="Background" Value="#3a3a3a"/>
+    </Style>
+
+    <!-- editor -->
+    <Style Selector="Button.preset">
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Width" Value="38"/>
+      <Setter Property="MinHeight" Value="22"/>
+      <Setter Property="Height" Value="22"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="CornerRadius" Value="0"/>
+      <Setter Property="Background" Value="#3e3e3e"/>
+    </Style>
+    <Style Selector="Button.preset.first">
+      <Setter Property="CornerRadius" Value="3,0,0,3"/>
+    </Style>
+    <Style Selector="Button.preset.last">
+      <Setter Property="CornerRadius" Value="0,3,3,0"/>
+    </Style>
+    <Style Selector="Button.preset.on /template/ ContentPresenter">
+      <Setter Property="Background" Value="#6c6c6c"/>
+      <Setter Property="Foreground" Value="#ffffff"/>
+    </Style>
+    <Style Selector="Button.preset:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="#303030"/>
+      <Setter Property="Foreground" Value="#5a5a5a"/>
+    </Style>
+    <Style Selector="Grid.field">
+      <Setter Property="Width" Value="262"/>
+      <Setter Property="MinHeight" Value="26"/>
+    </Style>
+
+    <!-- tiles -->
+    <Style Selector="Border.tile">
+      <Setter Property="Background" Value="#262626"/>
+      <Setter Property="BorderBrush" Value="#1c1c1c"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="3"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Width" Value="128"/>
+      <Setter Property="Height" Value="140"/>
+    </Style>
+    <Style Selector="Border.tile:pointerover">
+      <Setter Property="Background" Value="#2e2e2e"/>
+      <Setter Property="BorderBrush" Value="#4c4c4c"/>
+    </Style>
+    <Style Selector="Border.tile.empty">
+      <Setter Property="Background" Value="#232323"/>
+    </Style>
+    <Style Selector="Border.tile.active">
+      <Setter Property="BorderBrush" Value="#dcdcdc"/>
+      <Setter Property="Background" Value="#303030"/>
+    </Style>
+  </Window.Styles>
+
+  <Grid RowDefinitions="Auto,*,Auto">
+    <!-- ============================================================ menu bar and workspace tabs -->
+    <Border Grid.Row="0" Background="{StaticResource BarBg}" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" Height="30">
+        <Image x:Name="AppMark" Width="16" Height="16" Margin="10,0,4,0" VerticalAlignment="Center"/>
+        <Menu Grid.Column="1" VerticalAlignment="Center">
+          <MenuItem Header="_File">
+            <MenuItem Header="Choose Counter-Strike 2 Folder…" x:Name="MenuChoose"/>
+            <MenuItem Header="Find Counter-Strike 2" x:Name="MenuDetect"/>
+            <Separator/>
+            <MenuItem Header="Export FBX…" x:Name="MenuExport" IsEnabled="False"/>
+            <MenuItem Header="Saved Textures…" x:Name="MenuTextures"/>
+            <MenuItem Header="Settings…" x:Name="MenuSettings"/>
+            <Separator/>
+            <MenuItem Header="Exit" x:Name="MenuExit"/>
+          </MenuItem>
+          <MenuItem Header="_Edit">
+            <MenuItem Header="Undo" x:Name="MenuUndo" InputGesture="Ctrl+Z" IsEnabled="False"/>
+            <MenuItem Header="Redo" x:Name="MenuRedo" InputGesture="Ctrl+Y" IsEnabled="False"/>
+            <Separator/>
+            <MenuItem Header="Find" x:Name="MenuFind" InputGesture="Ctrl+F"/>
+            <MenuItem Header="Copy Inspect Link" x:Name="MenuCopyLink" InputGesture="Ctrl+C"/>
+            <MenuItem Header="Paste Inspect Link" x:Name="MenuPaste" InputGesture="Ctrl+V"/>
+            <MenuItem Header="Paste Inventory Link" x:Name="MenuInventory" InputGesture="Ctrl+V"/>
+            <Separator/>
+            <MenuItem Header="Send to Blender" x:Name="MenuSend" InputGesture="Ctrl+Enter"/>
+            <MenuItem Header="Close Item" x:Name="MenuClose"/>
+            <Separator/>
+            <MenuItem Header="Log" x:Name="MenuLog"/>
+          </MenuItem>
+          <MenuItem Header="_View">
+            <MenuItem Header="Items" x:Name="MenuItems" ToggleType="Radio" GroupName="workspace" IsChecked="True"/>
+            <MenuItem Header="Viewmodel" x:Name="MenuViewmodel" ToggleType="Radio" GroupName="workspace"/>
+            <MenuItem Header="Agents" x:Name="MenuAgents" ToggleType="Radio" GroupName="workspace"/>
+            <Separator/>
+            <MenuItem Header="3D View" x:Name="Menu3D" InputGesture="F3" ToggleType="CheckBox"/>
+            <MenuItem Header="Fold the Editor" x:Name="MenuFold" ToggleType="CheckBox"/>
+            <MenuItem Header="Inventory" x:Name="MenuShowInventory" ToggleType="CheckBox"/>
+            <MenuItem Header="Perfect World Versions" x:Name="MenuPw" ToggleType="CheckBox"/>
+          </MenuItem>
+          <MenuItem Header="_Help">
+            <MenuItem Header="What's New" x:Name="MenuNews"/>
+            <MenuItem Header="Project Page" x:Name="MenuProject"/>
+            <MenuItem Header="Licenses" x:Name="MenuLicenses"/>
+            <MenuItem Header="About CS2 Weapon Studio" x:Name="MenuAbout"/>
+          </MenuItem>
+        </Menu>
+        <Rectangle Grid.Column="2" Width="1" Height="16" Fill="#333333" HorizontalAlignment="Left" Margin="6,0,0,0"/>
+        <ui:Segmented Grid.Column="2" x:Name="ModeSwitch" Classes="tabs" Options="Items,Viewmodel,Agents" Margin="16,0,0,0" VerticalAlignment="Center"
+                      Tips="Weapons, knives, gloves, grenades and the bomb, with stickers and charms|First person: the weapon in an agent's arms, with gloves, the game's view and a clip|The whole agent as other players see them, with patches, a weapon and every animation"/>
+        <CheckBox Grid.Column="4" x:Name="PwToggle" Content="Perfect World" Margin="0,0,12,0" IsVisible="False"
+                  ToolTip.Tip="Show and import the Perfect World (China) versions of skins and stickers where the game has them"/>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" ColumnDefinitions="288,*">
+      <!-- ============================================================ sidebar -->
+      <Border Background="{StaticResource SideBg}" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,1,0">
+        <Grid x:Name="SideGrid" RowDefinitions="Auto,Auto,*,Auto">
+          <Border Background="#303030" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1" Height="28" Padding="10,0">
+            <TextBlock x:Name="SidebarTitle" Text="Browse" Classes="head"/>
+          </Border>
+          <Border Grid.Row="1" x:Name="PickHeader" IsVisible="False" Background="#333333" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1" Padding="10,8">
+            <StackPanel Spacing="3">
+              <TextBlock x:Name="PickKind" Text="" Classes="muted" FontSize="11"/>
+              <TextBlock x:Name="PickTitle" Text="" Foreground="#f0f0f0" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock x:Name="PickSub" Text="" Classes="soft" TextWrapping="Wrap"/>
+              <Button x:Name="BackButton" Content="Back to the item" HorizontalAlignment="Left" Margin="0,6,0,0" ToolTip.Tip="Esc"/>
+            </StackPanel>
+          </Border>
+          <ScrollViewer Grid.Row="2" x:Name="SidebarScroll" HorizontalScrollBarVisibility="Disabled">
+            <ui:NavList x:Name="Sidebar" Margin="0,4,0,8"/>
+          </ScrollViewer>
+          <!-- a public Steam inventory -->
+          <Border Grid.Row="3" x:Name="InventoryPanel" IsVisible="False" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0">
+            <Grid RowDefinitions="Auto,Auto,*,Auto">
+              <Border Background="#303030" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1" Height="28" Padding="10,0,4,0">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
+                  <TextBlock x:Name="InventoryTitle" Text="Inventory" Classes="head" MaxWidth="110" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Grid.Column="1" x:Name="InventoryCount" Text="" Classes="muted" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                  <Button Grid.Column="2" x:Name="InventorySelect" Content="Select" Padding="8,2" FontSize="11.5" IsVisible="False" VerticalAlignment="Center" Margin="0,0,4,0"
+                          ToolTip.Tip="Tick several skins and import them into Blender at once. Ctrl or Shift and a click in the list do the same"/>
+                  <Button Grid.Column="3" x:Name="InventoryRefresh" Classes="flat" Padding="5,4" IsVisible="False" VerticalAlignment="Center" ToolTip.Tip="Read the inventory from Steam again">
+                    <ui:Icon Data="{x:Static ui:Icons.Refresh}" Width="12" Height="12" Foreground="#bdbdbd"/>
+                  </Button>
+                  <Button Grid.Column="4" x:Name="InventoryClose" Classes="flat" Content="×" FontSize="15" Padding="6,0" VerticalAlignment="Center" ToolTip.Tip="Hide the inventory (View > Inventory shows it again)"/>
+                </Grid>
+              </Border>
+              <TextBox Grid.Row="1" x:Name="InventoryBox" Margin="8,6,8,6" PlaceholderText="steamcommunity.com/id/name/inventory"
+                       ToolTip.Tip="Searches the inventory by weapon, finish, sticker, charm or name tag. The link of another public inventory loads that one"/>
+              <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled">
+                <ui:InventoryList x:Name="InventoryItems"/>
+              </ScrollViewer>
+              <Border Grid.Row="3" x:Name="BatchBar" IsVisible="False" Background="#303030" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Padding="10,8">
+                <Panel>
+                  <StackPanel x:Name="BatchPick" Spacing="7">
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                      <TextBlock x:Name="BatchCount" Classes="soft" VerticalAlignment="Center"/>
+                      <Button Grid.Column="1" x:Name="BatchAll" Classes="link" Margin="0,0,12,0" ToolTip.Tip="Every item the list shows (Ctrl+A)">
+                        <TextBlock Text="All"/>
+                      </Button>
+                      <Button Grid.Column="2" x:Name="BatchNone" Classes="link">
+                        <TextBlock Text="None"/>
+                      </Button>
+                    </Grid>
+                    <CheckBox x:Name="BatchArmature" Content="Import the armatures" ToolTip.Tip="Also import each weapon's armature. Gloves always have theirs"/>
+                    <Button x:Name="BatchImport" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
+                  </StackPanel>
+                  <StackPanel x:Name="BatchRun" Spacing="7" IsVisible="False">
+                    <TextBlock x:Name="BatchText" Classes="soft" TextTrimming="CharacterEllipsis"/>
+                    <ProgressBar x:Name="BatchProgress" MinHeight="4" Height="4" MinWidth="0"/>
+                    <Button x:Name="BatchStop" Content="Stop" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Blender finishes the item it is at"/>
+                  </StackPanel>
+                </Panel>
+              </Border>
+              <TextBlock Grid.Row="2" x:Name="InventoryNote" IsVisible="False" Classes="soft" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Top" Margin="16,14,16,0" IsHitTestVisible="False"/>
+            </Grid>
+          </Border>
+        </Grid>
+      </Border>
+
+      <Grid Grid.Column="1" RowDefinitions="Auto,*" x:Name="MainColumn">
+        <ScrollViewer Grid.Row="0" x:Name="TopScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel>
+            <!-- ============================================================ viewmodel view -->
+            <Border x:Name="VmBar" Classes="panel" Margin="8,8,8,0" IsVisible="False">
+              <StackPanel>
+                <Border Classes="panelhead">
+                  <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
+                    <ToggleButton x:Name="VmEdit" Classes="flat" Padding="2" ToolTip.Tip="Show or hide the view settings">
+                      <ui:Icon x:Name="VmEditIcon" Data="{x:Static ui:Icons.TriRight}" Filled="True" Width="12" Height="12" Foreground="#bdbdbd"/>
+                    </ToggleButton>
+                    <TextBlock Grid.Column="1" Text="View" Classes="head" Margin="4,0,12,0"/>
+                    <TextBlock Grid.Column="2" x:Name="VmSummary" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Grid.Column="3" x:Name="ClipLabel" Text="Clip" Classes="soft" VerticalAlignment="Center" Margin="12,0,8,0"/>
+                    <ComboBox Grid.Column="4" x:Name="ClipBox" Width="190" PlaceholderText="Pick a weapon" ToolTip.Tip="The first-person clip. The 3D view has a timeline to play several in a row"/>
+                  </Grid>
+                </Border>
+                <Grid x:Name="VmDetails" IsVisible="False" Margin="10,8,10,10" ColumnDefinitions="*,8,*,8,*,8,*" RowDefinitions="Auto,6,Auto">
+                  <ui:NumberField x:Name="FovSlider" Label="FOV" Minimum="60" Maximum="68" Value="68" Step="1" Format="0" ToolTip.Tip="viewmodel_fov (60 to 68): higher = gun smaller, more screen"/>
+                  <ui:NumberField Grid.Column="2" x:Name="XSlider" Label="Offset X" Minimum="-2" Maximum="2.5" Value="2.5" Step="0.1" Format="0.0" ToolTip.Tip="viewmodel_offset_x (-2 to 2.5): + right, - left"/>
+                  <ui:NumberField Grid.Column="4" x:Name="YSlider" Label="Offset Y" Minimum="-2" Maximum="2" Value="0" Step="0.1" Format="0.0" ToolTip.Tip="viewmodel_offset_y (-2 to 2): + away, - closer"/>
+                  <ui:NumberField Grid.Column="6" x:Name="ZSlider" Label="Offset Z" Minimum="-2" Maximum="2" Value="-1.5" Step="0.1" Format="0.0" ToolTip.Tip="viewmodel_offset_z (-2 to 2): + up, - down"/>
+                  <StackPanel Grid.Row="2" Grid.ColumnSpan="7" Orientation="Horizontal" Spacing="14">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="Hand" Classes="soft" VerticalAlignment="Center"/>
+                      <ui:Segmented x:Name="HandSwitch" Options="Right,Left" Tips="cl_prefer_lefthanded 0|cl_prefer_lefthanded 1"/>
+                    </StackPanel>
+                    <CheckBox x:Name="CameraSwitch" Content="Camera" IsChecked="True" ToolTip.Tip="Add a camera placed like the game's first-person view"/>
+                    <CheckBox x:Name="BodySwitch" Content="Agent" IsChecked="True" ToolTip.Tip="Bring the whole agent along: they move with the camera, other cameras see them, and the viewmodel is rendered as a layer of its own"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8" ToolTip.Tip="The clips are keyed at this frame rate (the scene's frame rate is set to it); the game's clips are made at 30">
+                      <TextBlock Text="FPS" Classes="soft" VerticalAlignment="Center"/>
+                      <ComboBox x:Name="FpsBox" Width="76" SelectedIndex="2">
+                        <ComboBoxItem Content="24"/><ComboBoxItem Content="25"/><ComboBoxItem Content="30"/><ComboBoxItem Content="50"/>
+                        <ComboBoxItem Content="60"/><ComboBoxItem Content="120"/><ComboBoxItem Content="144"/><ComboBoxItem Content="240"/>
+                      </ComboBox>
+                    </StackPanel>
+                    <TextBox x:Name="ConsoleBox" Width="320" PlaceholderText="viewmodel_fov 68; viewmodel_offset_x 2.5 …"
+                             ToolTip.Tip="CS2 console commands (viewmodel_fov, viewmodel_offset_x/y/z, cl_prefer_lefthanded), also a whole autoexec. Enter applies them"/>
+                    <Button x:Name="ViewReset" Content="Defaults" ToolTip.Tip="FOV 68, X 2.5, Y 0, Z -1.5, right hand"/>
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <!-- ============================================================ the agent -->
+            <Border x:Name="AgentBar" Classes="panel" Margin="8,8,8,0" IsVisible="False">
+              <Border Classes="panelhead">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+                  <TextBlock Text="Agent" Classes="head" Margin="4,0,12,0"/>
+                  <TextBlock Grid.Column="1" x:Name="AgentSummary" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                  <CheckBox Grid.Column="2" x:Name="AgentPw" Content="Perfect World" Margin="12,0,0,0" ToolTip.Tip="The agent and the patches as they are in the Perfect World (China) version of the game"/>
+                  <TextBlock Grid.Column="3" x:Name="AgentKitLabel" Text="Defuse Kit" Classes="soft" VerticalAlignment="Center" Margin="16,0,8,0"/>
+                  <ComboBox Grid.Column="4" x:Name="AgentKit" Width="142" SelectedIndex="0" ToolTip.Tip="When the agent wears the defuse kit. Only CTs have one">
+                    <ComboBoxItem Content="While defusing"/><ComboBoxItem Content="Always"/><ComboBoxItem Content="Never"/>
+                  </ComboBox>
+                  <TextBlock Grid.Column="5" x:Name="AgentWiresLabel" Text="Wires" Classes="soft" VerticalAlignment="Center" Margin="16,0,8,0"/>
+                  <ComboBox Grid.Column="6" x:Name="AgentWires" Width="138" SelectedIndex="0" ToolTip.Tip="The colours of the multimeter's wires in the defuse animations. Like the game: green with a defuse kit, yellow without">
+                    <ComboBoxItem Content="Like the game"/><ComboBoxItem Content="Blue + yellow"/><ComboBoxItem Content="Blue + green"/><ComboBoxItem Content="Green + yellow"/>
+                  </ComboBox>
+                  <TextBlock Grid.Column="7" Text="FPS" Classes="soft" VerticalAlignment="Center" Margin="16,0,8,0"/>
+                  <ComboBox Grid.Column="8" x:Name="AgentFps" Width="76" ToolTip.Tip="The animations are keyed at this frame rate in Blender; the game's are made at 30">
+                    <ComboBoxItem Content="24"/><ComboBoxItem Content="25"/><ComboBoxItem Content="30"/><ComboBoxItem Content="50"/>
+                    <ComboBoxItem Content="60"/><ComboBoxItem Content="120"/><ComboBoxItem Content="144"/><ComboBoxItem Content="240"/>
+                  </ComboBox>
+                  <TextBlock Grid.Column="9" Text="Animation" Classes="soft" VerticalAlignment="Center" Margin="16,0,8,0"/>
+                  <Button Grid.Column="10" x:Name="AgentClip" Width="220" HorizontalContentAlignment="Stretch" Padding="8,0" MinHeight="24" Height="24" ToolTip.Tip="Every animation of the game that fits. The 3D view has a timeline to play several in a row">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock x:Name="AgentClipText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                      <ui:Icon Grid.Column="1" Data="{x:Static ui:Icons.TriDown}" Filled="True" Width="9" Height="9" Foreground="#bdbdbd" Margin="6,0,0,0"/>
+                    </Grid>
+                  </Button>
+                </Grid>
+              </Border>
+            </Border>
+
+            <!-- ============================================================ item editor -->
+            <Border x:Name="Editor" Classes="panel" Margin="8,8,8,0" IsVisible="False">
+              <StackPanel>
+                <Border Classes="panelhead">
+                  <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                    <Button x:Name="CollapseButton" Classes="flat" Padding="2">
+                      <ui:Icon x:Name="CollapseIcon" Data="{x:Static ui:Icons.TriDown}" Filled="True" Width="12" Height="12" Foreground="#bdbdbd"/>
+                    </Button>
+                    <TextBlock Grid.Column="1" x:Name="DetailName" Text="" Classes="head" Margin="4,0,0,0" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Grid.Column="2" x:Name="DetailRarity" Text="" VerticalAlignment="Center" Margin="12,0,10,0"/>
+                    <Button Grid.Column="3" x:Name="CloseButton" Classes="flat" Content="×" FontSize="15" Padding="6,0" ToolTip.Tip="Close this item"/>
+                  </Grid>
+                </Border>
+
+                <Grid x:Name="EditorBody" ColumnDefinitions="232,*,236" Margin="10,10,10,10">
+                  <!-- picture -->
+                  <Border x:Name="PreviewFrame" Height="160" Background="#232323" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="3"
+                          ClipToBounds="True" VerticalAlignment="Top">
+                    <Grid>
+                      <Image x:Name="DetailIcon" Stretch="Uniform" Margin="12"/>
+                      <Border x:Name="PreviewBar" Height="2" VerticalAlignment="Bottom" Background="#3a3a3a"/>
+                      <Button x:Name="Open3D" Classes="flat" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4" Padding="7,3" Background="#3a3a3a"
+                              ToolTip.Tip="Turn the item in 3D and place its stickers by hand (F3)">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                          <ui:Icon Data="{x:Static ui:Icons.Cube}" Width="13" Height="13" Foreground="#e0e0e0"/>
+                          <TextBlock Text="3D View" FontSize="11"/>
+                        </StackPanel>
+                      </Button>
+                      <TextBlock x:Name="WeaponEmpty" IsVisible="False" Text="Nothing in hand yet.&#10;Pick an item below." Classes="muted"
+                                 TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+                  </Border>
+
+                  <!-- properties -->
+                  <StackPanel Grid.Column="1" Margin="14,0,14,0" Spacing="6">
+                    <TextBlock x:Name="LinkNote" Text="" Classes="soft" TextWrapping="Wrap" IsVisible="False"/>
+                    <TextBlock x:Name="CompactSummary" Text="" Classes="soft" IsVisible="False" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <Grid x:Name="WearSection" ColumnDefinitions="80,*" RowDefinitions="Auto,6,Auto">
+                      <TextBlock Text="Wear" Classes="label"/>
+                      <ui:NumberField Grid.Column="1" x:Name="WearSlider" Bands="True" Label="Wear" Minimum="0" Maximum="1" Value="0.1" Step="0.0001" Format="0.0000"
+                                      Height="24" ToolTip.Tip="Drag to set the wear, double-click to type it. The darker ends lie outside the skin's float range"/>
+                      <WrapPanel Grid.Row="2" Grid.Column="1" ItemSpacing="14" LineSpacing="4">
+                        <StackPanel x:Name="WearPresetRow" Orientation="Horizontal" Spacing="1"/>
+                        <CheckBox x:Name="WearLock" Content="Keep in float range" IsChecked="True"
+                                  ToolTip.Tip="On: the wear stays inside the skin's float range. Off: any wear from 0 to 1"/>
+                      </WrapPanel>
+                    </Grid>
+
+                    <WrapPanel x:Name="Fields" Orientation="Horizontal" ItemSpacing="0" LineSpacing="4" Margin="0,4,0,0">
+                      <Grid Classes="field" ColumnDefinitions="80,*" x:Name="PatternRow">
+                        <TextBlock x:Name="PatternLabel" Text="Pattern" Classes="label"/>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                          <ui:NumberField x:Name="SeedBox" Minimum="0" Maximum="1000" Step="0.5" Snap="1" Format="0" Relative="True" ToolTip.Tip="0 to 1000. Click to type it, drag to go through the patterns (Shift: slowly)" Width="80" Height="24"/>
+                          <Button x:Name="DiceButton" Content="Random" ToolTip.Tip="A random pattern from 0 to 1000"/>
+                        </StackPanel>
+                      </Grid>
+                      <Grid Classes="field" ColumnDefinitions="80,*" x:Name="StatTrakRow">
+                        <TextBlock Text="StatTrak™" Classes="label"/>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                          <CheckBox x:Name="StatTrakBox" Padding="0"/>
+                          <ui:NumberField x:Name="KillsBox" Minimum="0" Maximum="999999" Step="1" Snap="1" Format="0" Relative="True" Width="80" Height="24"
+                                          IsEnabled="{Binding #StatTrakBox.IsChecked}" ToolTip.Tip="Kills on the counter. Click to type them"/>
+                          <TextBlock Text="kills" Classes="muted" VerticalAlignment="Center"/>
+                        </StackPanel>
+                      </Grid>
+                      <Grid Classes="field" ColumnDefinitions="80,*" x:Name="NameTagRow">
+                        <TextBlock Text="Name tag" Classes="label"/>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                          <CheckBox x:Name="NameTagBox" Padding="0"/>
+                          <TextBox x:Name="NameTagText" MaxLength="20" Width="140" PlaceholderText="Name" IsEnabled="{Binding #NameTagBox.IsChecked}"/>
+                        </StackPanel>
+                      </Grid>
+                      <Grid Classes="field" ColumnDefinitions="80,*" x:Name="AgeRow" IsVisible="False">
+                        <TextBlock Text="Age" Classes="label"/>
+                        <ComboBox Grid.Column="1" x:Name="AgeBox" Width="140" SelectedIndex="0" ToolTip.Tip="A young chicken is smaller and slimmer, with longer legs and next to no comb">
+                          <ComboBoxItem Content="Hen (grown up)"/><ComboBoxItem Content="Pullet (young)"/>
+                        </ComboBox>
+                      </Grid>
+                      <Grid Classes="field" ColumnDefinitions="80,*" x:Name="HatRow" IsVisible="False">
+                        <TextBlock Text="Hat" Classes="label"/>
+                        <ComboBox Grid.Column="1" x:Name="HatBox" Width="140" MaxDropDownHeight="320" ToolTip.Tip="The hats and glasses from the game's photo booth"/>
+                      </Grid>
+                      <Grid Classes="field" ColumnDefinitions="80,*" x:Name="BombRow" IsVisible="False">
+                        <TextBlock Text="Display" Classes="label"/>
+                        <ComboBox Grid.Column="1" x:Name="BombBox" Width="140" SelectedIndex="0" ToolTip.Tip="The digits on the bomb's display. In first person the Plant clip types them by itself">
+                          <ComboBoxItem Content="Blank"/><ComboBoxItem Content="7"/><ComboBoxItem Content="73"/><ComboBoxItem Content="735"/><ComboBoxItem Content="7355"/>
+                          <ComboBoxItem Content="73556"/><ComboBoxItem Content="735560"/><ComboBoxItem Content="7355608"/>
+                        </ComboBox>
+                      </Grid>
+                      <Grid Classes="field" ColumnDefinitions="80,*" x:Name="WireRow" IsVisible="False">
+                        <TextBlock Text="Wires" Classes="label"/>
+                        <ComboBox Grid.Column="1" x:Name="WireBox" Width="140" SelectedIndex="0" ToolTip.Tip="The colours of the two wires. In the game: blue and yellow without a defuse kit, blue and green with one">
+                          <ComboBoxItem Content="Blue + yellow"/><ComboBoxItem Content="Blue + green"/><ComboBoxItem Content="Green + yellow"/>
+                        </ComboBox>
+                      </Grid>
+                      <!-- the text on a trophy: its lines are made when they are needed (MainWindow.Trophies.cs) -->
+                      <WrapPanel x:Name="TrophyRows" Orientation="Horizontal" ItemSpacing="0" LineSpacing="4" IsVisible="False"/>
+                      <Grid Classes="field" ColumnDefinitions="80,*" x:Name="ModelRow">
+                        <TextBlock Text="Model" Classes="label"/>
+                        <ui:Segmented Grid.Column="1" x:Name="ModelBox" Options="Original,CS2,Legacy" VerticalAlignment="Center"
+                                      Tips="The model the game uses for this finish|Always the CS2 model|Always the legacy (CS:GO) model"/>
+                      </Grid>
+                      <Grid Classes="field" ColumnDefinitions="80,*" x:Name="GloveResRow">
+                        <TextBlock Text="Bake size" Classes="label"/>
+                        <ui:Segmented Grid.Column="1" x:Name="GloveResBox" Options="512,1024,2048" SelectedIndex="1" VerticalAlignment="Center"
+                                      Tips="Bake the gloves' textures at 512 px|Bake the gloves' textures at 1024 px|Bake the gloves' textures at 2048 px (slower)"/>
+                      </Grid>
+                      <Grid Classes="field" ColumnDefinitions="80,*" x:Name="ArmatureRow">
+                        <TextBlock Text="Armature" Classes="label"/>
+                        <CheckBox Grid.Column="1" x:Name="ArmatureBox" Content="Import the armature" ToolTip.Tip="Also import the weapon's armature"/>
+                      </Grid>
+                      <Grid Classes="field" ColumnDefinitions="80,*" x:Name="PwRow">
+                        <TextBlock Text="Version" Classes="label"/>
+                        <CheckBox Grid.Column="1" x:Name="PwBox" Content="Perfect World" ToolTip.Tip="Import the Perfect World (China) version of this skin and its stickers"/>
+                      </Grid>
+                    </WrapPanel>
+
+                    <!-- the viewmodel's gloves, when their tile is clicked -->
+                    <StackPanel x:Name="GloveProps" IsVisible="False" Spacing="6">
+                      <Grid ColumnDefinitions="80,*" RowDefinitions="Auto,6,Auto">
+                        <TextBlock Text="Wear" Classes="label"/>
+                        <ui:NumberField Grid.Column="1" x:Name="GloveWearField" Bands="True" Label="Wear" Minimum="0" Maximum="1" Value="0.15" Step="0.0001"
+                                        Format="0.0000" Height="24" ToolTip.Tip="Drag to set the gloves' wear, double-click to type it"/>
+                        <WrapPanel Grid.Row="2" Grid.Column="1" ItemSpacing="14" LineSpacing="4">
+                          <StackPanel x:Name="GlovePresetRow" Orientation="Horizontal" Spacing="1"/>
+                          <CheckBox x:Name="GloveLock" Content="Keep in float range" IsChecked="True"
+                                    ToolTip.Tip="On: the wear stays inside the gloves' float range. Off: any wear from 0 to 1"/>
+                        </WrapPanel>
+                      </Grid>
+                      <WrapPanel Orientation="Horizontal" LineSpacing="4" Margin="0,4,0,0">
+                        <Grid Classes="field" ColumnDefinitions="80,*">
+                          <TextBlock Text="Pattern" Classes="label"/>
+                          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                            <ui:NumberField x:Name="GloveSeedBox" Minimum="0" Maximum="1000" Step="0.5" Snap="1" Format="0" Relative="True" ToolTip.Tip="0 to 1000. Click to type it, drag to go through the patterns (Shift: slowly)" Width="80" Height="24"/>
+                            <Button x:Name="GloveDice" Content="Random" ToolTip.Tip="A random pattern from 0 to 1000"/>
+                          </StackPanel>
+                        </Grid>
+                        <Grid Classes="field" ColumnDefinitions="80,*">
+                          <TextBlock Text="Bake size" Classes="label"/>
+                          <ui:Segmented Grid.Column="1" x:Name="GloveBakeBox" Options="512,1024,2048" SelectedIndex="1" VerticalAlignment="Center"
+                                        Tips="Bake the gloves' textures at 512 px|Bake the gloves' textures at 1024 px|Bake the gloves' textures at 2048 px (slower)"/>
+                        </Grid>
+                        <Grid Classes="field" ColumnDefinitions="80,*" x:Name="GlovePwRow">
+                          <TextBlock Text="Version" Classes="label"/>
+                          <CheckBox Grid.Column="1" x:Name="GlovePwBox" Content="Perfect World" ToolTip.Tip="Import the Perfect World (China) version of these gloves"/>
+                        </Grid>
+                        <Grid Classes="field" ColumnDefinitions="80,*">
+                          <Button Grid.Column="1" x:Name="ChangeGloves" Content="Change Gloves…" HorizontalAlignment="Left" ToolTip.Tip="Pick other gloves"/>
+                        </Grid>
+                      </WrapPanel>
+                    </StackPanel>
+                  </StackPanel>
+
+                  <!-- weather and send -->
+                  <Grid Grid.Column="2" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto" x:Name="ActionColumn">
+                    <TextBlock Text="Weather" Classes="soft" x:Name="WeatherTitle" Margin="0,0,0,6"/>
+                    <ui:NumberField Grid.Row="1" x:Name="WetSlider" Label="Wet" Minimum="0" Maximum="1" Value="0" Step="0.01" Format="0.00" ToolTip.Tip="Rain droplets on the item, as in the game"/>
+                    <ui:NumberField Grid.Row="2" x:Name="FrostSlider" Label="Frost" Minimum="0" Maximum="2" Value="0" Step="0.01" Format="0.00" Margin="0,4,0,0" ToolTip.Tip="Frost on the item, as in the game (above 1: thicker)"/>
+                    <TextBlock Grid.Row="4" x:Name="SendSummary" Text="" Classes="muted" TextWrapping="Wrap" Margin="0,8,0,6" MaxHeight="32"/>
+                    <Button Grid.Row="5" x:Name="SendButton" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Height="30" IsEnabled="False" ToolTip.ShowOnDisabled="True">
+                      <TextBlock x:Name="SendText" Text="Send to Blender"/>
+                    </Button>
+                    <TextBlock Grid.Row="6" x:Name="SendStatus" Text="" Classes="muted" TextWrapping="Wrap" Margin="0,6,0,0" MaxHeight="32"/>
+                    <!-- the item for other programs -->
+                    <Grid Grid.Row="7" x:Name="ExportRow" ColumnDefinitions="Auto,*,Auto" Margin="0,6,0,0" IsVisible="False">
+                      <Button x:Name="ExportButton" Content="Export FBX…" ToolTip.Tip="Save this item for other programs: the model as FBX with its textures (base color, roughness, metalness, normal, AO)">
+                        <Button.Flyout>
+                          <Flyout Placement="BottomEdgeAlignedLeft">
+                            <StackPanel Width="300" Spacing="8" Margin="2" TextElement.FontSize="12">
+                              <Grid ColumnDefinitions="84,*">
+                                <TextBlock Text="Save as" Classes="soft" VerticalAlignment="Center"/>
+                                <ui:Segmented Grid.Column="1" x:Name="ExportAs" Options="ZIP,Folder" ToolTip.Tip="ZIP: the model and its textures in one file. Folder: the same as separate files"/>
+                              </Grid>
+                              <Grid ColumnDefinitions="84,*">
+                                <TextBlock Text="Textures" Classes="soft" VerticalAlignment="Center"/>
+                                <ui:Segmented Grid.Column="1" x:Name="ExportSize" Options="1K,2K,4K" ToolTip.Tip="1024, 2048 or 4096 pixels on each side. Pearlescence, glitter and holograms change with the view and are left out"/>
+                              </Grid>
+                              <Grid ColumnDefinitions="84,*">
+                                <TextBlock Text="Normal map" Classes="soft" VerticalAlignment="Center"/>
+                                <ui:Segmented Grid.Column="1" x:Name="ExportNormals" Options="OpenGL,DirectX" ToolTip.Tip="OpenGL: Blender, Unity, Maya, Substance. DirectX: Unreal Engine, 3ds Max"/>
+                              </Grid>
+                              <CheckBox x:Name="ExportStickers" Content="With the stickers" ToolTip.Tip="The stickers become part of the textures. Holo and glitter stickers keep only their print"/>
+                              <Grid ColumnDefinitions="84,*,Auto">
+                                <TextBlock Text="Folder" Classes="soft" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="1" x:Name="ExportTo" Text="" TextTrimming="PathSegmentEllipsis" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <Button Grid.Column="2" x:Name="ExportChoose" Content="Change…"/>
+                              </Grid>
+                              <Button x:Name="ExportStart" Classes="primary" Content="Export" Height="28" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
+                            </StackPanel>
+                          </Flyout>
+                        </Button.Flyout>
+                      </Button>
+                      <TextBlock Grid.Column="1" x:Name="ExportNote" Text="" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="8,0,4,0"/>
+                      <Button Grid.Column="2" x:Name="ExportOpen" Content="Open" IsVisible="False" ToolTip.Tip="Open the folder it was saved in"/>
+                    </Grid>
+                  </Grid>
+                </Grid>
+
+                <!-- tiles -->
+                <Border x:Name="SlotStrip" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Background="#292929" CornerRadius="0,0,4,4" Padding="10,6,10,8" IsVisible="False">
+                  <StackPanel Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                      <TextBlock x:Name="StripTitle" Text="Stickers and charm" Classes="soft"/>
+                      <TextBlock x:Name="StickerNote" Text="" Classes="muted"/>
+                    </StackPanel>
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                      <StackPanel x:Name="SlotTiles" Orientation="Horizontal" Spacing="6" Margin="0,0,0,4"/>
+                    </ScrollViewer>
+                    <TextBlock x:Name="SlotLimitNote" IsVisible="False" Text="Not accurate to the game: a weapon takes 5 stickers there" Classes="muted" FontSize="11"/>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+
+        <!-- ============================================================ browser -->
+        <Border Grid.Row="1" Classes="panel" Margin="8">
+          <Grid RowDefinitions="Auto,*">
+            <Border Classes="panelhead" Padding="10,3,6,3">
+              <Grid ColumnDefinitions="Auto,*">
+              <ui:Segmented x:Name="PaneTabs" Options="Browse,3D View" Margin="-4,0,14,0" VerticalAlignment="Center"
+                            Tips="The list of items|The item in 3D: turn it, and move its stickers by hand (F3)"/>
+              <Grid Grid.Column="1" x:Name="StageHead" ColumnDefinitions="*,Auto,Auto,Auto" IsVisible="False">
+                <TextBlock x:Name="StageTitle" Text="" Classes="head" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <ui:Segmented Grid.Column="2" x:Name="MapSwitch" Options="Lit,Base Color,Roughness,Metalness,Normal" Margin="0,0,10,0" VerticalAlignment="Center"
+                              Tips="The item in the studio light|The colour without light, with pearlescence, glitter and the other effects in it|Black is smooth, white is rough|White is metal|The normal map (OpenGL, green up, as in Blender)"/>
+                <TextBlock Grid.Column="1" x:Name="FpsText" Text="" Classes="muted" VerticalAlignment="Center" Margin="0,0,14,0" ToolTip.Tip="Pictures per second"/>
+                <StackPanel Grid.Column="3" x:Name="LookButtons" Orientation="Horizontal" Spacing="1">
+                  <Button x:Name="LookFace" Content="Face" ToolTip.Tip="Close to the agent's face" Padding="9,0" MinHeight="22" Height="22" CornerRadius="3,0,0,3"/>
+                  <Button x:Name="LookFront" Content="Front" Padding="9,0" MinHeight="22" Height="22" CornerRadius="0"/>
+                  <Button x:Name="LookBack" Content="Back" Padding="9,0" MinHeight="22" Height="22" CornerRadius="0"/>
+                  <Button x:Name="LookLeft" Content="Left" ToolTip.Tip="Look at the left side" Padding="9,0" MinHeight="22" Height="22" CornerRadius="3,0,0,3"/>
+                  <Button x:Name="LookRight" Content="Right" ToolTip.Tip="Look at the right side" Padding="9,0" MinHeight="22" Height="22" CornerRadius="0"/>
+                  <Button x:Name="LookTop" Content="Top" ToolTip.Tip="Look from above" Padding="9,0" MinHeight="22" Height="22" CornerRadius="0"/>
+                  <Button x:Name="LookReset" Content="Reset" ToolTip.Tip="The first view again (Home)" Padding="9,0" MinHeight="22" Height="22" CornerRadius="0,3,3,0"/>
+                </StackPanel>
+              </Grid>
+              <Grid Grid.Column="1" x:Name="BrowseHead" ColumnDefinitions="Auto,*,Auto,Auto,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <TextBlock x:Name="BrowseTitle" Text="All items" Classes="head" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock x:Name="CountText" Text="" Classes="muted" VerticalAlignment="Center"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="0,0,12,0">
+                  <TextBlock Text="Rarity" Classes="soft" VerticalAlignment="Center"/>
+                  <ComboBox x:Name="RarityBox" Width="150"/>
+                </StackPanel>
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" Margin="0,0,12,0">
+                  <TextBlock Text="Sort" Classes="soft" VerticalAlignment="Center"/>
+                  <ComboBox x:Name="SortBox" Width="100" SelectedIndex="0">
+                    <ComboBoxItem Content="Rarity"/>
+                    <ComboBoxItem Content="Name"/>
+                    <ComboBoxItem Content="Newest"/>
+                  </ComboBox>
+                </StackPanel>
+                <TextBox Grid.Column="4" x:Name="SearchBox" Width="280" Classes="clearButton" PlaceholderText="Search, or paste an inspect link"/>
+              </Grid>
+              </Grid>
+            </Border>
+            <Grid Grid.Row="1">
+              <ScrollViewer x:Name="CardScroll" HorizontalScrollBarVisibility="Disabled">
+                <ui:CardGrid x:Name="CardList"/>
+              </ScrollViewer>
+              <!-- ============================================================ 3D view -->
+              <Grid x:Name="StagePane" IsVisible="False" ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
+                <Border ClipToBounds="True" CornerRadius="0,0,0,4" Background="#262626">
+                  <Panel>
+                    <ui:RealSize><v:WeaponView x:Name="Stage"/></ui:RealSize>
+                    <Image x:Name="StageTest" IsVisible="False" IsHitTestVisible="False" Stretch="Fill"/>
+                    <TextBlock x:Name="StageNote" Text="" Classes="soft" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" IsHitTestVisible="False"/>
+                  </Panel>
+                </Border>
+                <!-- the sequencer: the clips one after another -->
+                <Border Grid.Row="1" x:Name="ClipBar" IsVisible="False" Background="#2c2c2c" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Padding="8,6,8,7">
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
+                      <Button x:Name="ClipPlay" Classes="flat" Padding="5" VerticalAlignment="Center" ToolTip.Tip="Play or stop (Space)"><ui:Icon x:Name="ClipPlayIcon" Data="{x:Static ui:Icons.Pause}" Width="14" Height="14" Foreground="#d8d8d8"/></Button>
+                      <ui:SequenceBar Grid.Column="1" x:Name="SeqBar" Height="58" Margin="6,0,6,0"/>
+                      <Button Grid.Column="2" x:Name="SeqAdd" Padding="7" VerticalAlignment="Stretch" VerticalContentAlignment="Center" ToolTip.Tip="Add a clip after the selected one">
+                        <ui:Icon Data="{x:Static ui:Icons.Plus}" Width="13" Height="13" Foreground="#e0e0e0"/>
+                      </Button>
+                      <StackPanel Grid.Column="3" Margin="10,0,0,0" VerticalAlignment="Center" Width="104" Spacing="2">
+                        <TextBlock x:Name="SeqTime" Text="" Classes="soft" ToolTip.Tip="Seconds, and the frame at the chosen FPS"/>
+                        <CheckBox x:Name="FreeCamera" Content="Look around" ToolTip.Tip="On: turn the viewmodel freely. Off: the game's first-person view"/>
+                        <CheckBox x:Name="EffectsToggle" Content="Effects" IsChecked="True" ToolTip.Tip="Muzzle flash, smoke, casings and tracers when the weapon fires (F)"/>
+                      </StackPanel>
+                      <StackPanel Grid.Column="4" Margin="6,0,0,0" VerticalAlignment="Center" Width="100" Spacing="4">
+                        <CheckBox x:Name="SoundToggle" Content="Sound" IsChecked="True" ToolTip.Tip="The weapon's sounds while the clips play (M)"/>
+                        <ui:NumberField x:Name="SoundVolume" Label="Volume" Minimum="0" Maximum="100" Value="60" Step="1" Format="0" ToolTip.Tip="How loud the sounds are in the program"/>
+                      </StackPanel>
+                    </Grid>
+                    <Grid x:Name="SeqFields" ColumnDefinitions="170,*,*,*,*,*,*,Auto" ColumnSpacing="4">
+                      <ComboBox x:Name="SeqClip" HorizontalAlignment="Stretch" ToolTip.Tip="The clip of the selected block"/>
+                      <Button x:Name="SeqPick" IsVisible="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="8,0" MinHeight="22" Height="22" ToolTip.Tip="The animation of the selected block">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBlock x:Name="SeqPickText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                          <ui:Icon Grid.Column="1" Data="{x:Static ui:Icons.TriDown}" Filled="True" Width="9" Height="9" Foreground="#bdbdbd" Margin="6,0,0,0"/>
+                        </Grid>
+                      </Button>
+                      <ui:NumberField Grid.Column="1" x:Name="SeqRepeat" Label="Repeat" Minimum="1" Maximum="50" Value="1" Step="0.05" Format="0" Relative="True" ToolTip.Tip="How many times the clip plays in a row"/>
+                      <ui:NumberField Grid.Column="2" x:Name="SeqSpeed" Label="Speed" Minimum="0.1" Maximum="4" Value="1" Step="0.01" Format="0.00" Relative="True" ToolTip.Tip="2 is twice as fast"/>
+                      <ui:NumberField Grid.Column="3" x:Name="SeqBlend" Label="Fade" Minimum="0" Maximum="2" Value="0.1" Step="0.01" Format="0.00" Suffix=" s" Relative="True" ToolTip.Tip="Seconds the clip fades in over the one before (the game uses 0 to 0.3)"/>
+                      <ui:NumberField Grid.Column="4" x:Name="SeqHold" Label="Hold" Minimum="0" Maximum="60" Value="0" Step="0.02" Format="0.00" Suffix=" s" Relative="True" ToolTip.Tip="Seconds the clip stays on its last frame"/>
+                      <ui:NumberField Grid.Column="5" x:Name="SeqCutStart" Label="Cut start" Minimum="0" Maximum="10000" Value="0" Step="0.2" Format="0" Relative="True" ToolTip.Tip="Frames cut off the start"/>
+                      <ui:NumberField Grid.Column="6" x:Name="SeqCutEnd" Label="Cut end" Minimum="0" Maximum="10000" Value="0" Step="0.2" Format="0" Relative="True" ToolTip.Tip="Frames cut off the end"/>
+                      <Button Grid.Column="7" x:Name="SeqRemove" Content="Remove" Padding="8,0" MinHeight="22" Height="22" ToolTip.Tip="Take the clip out of the sequence (Delete)"/>
+                    </Grid>
+                  </StackPanel>
+                </Border>
+                <Border x:Name="StageSide" Grid.Column="1" Grid.RowSpan="2" Background="#2e2e2e" BorderBrush="{StaticResource Edge}" BorderThickness="1,0,0,0" CornerRadius="0,0,4,0" Width="244">
+                  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="10,8,10,10" Spacing="4">
+                      <StackPanel x:Name="PlacePanel" Spacing="4">
+                        <TextBlock x:Name="PlaceTitle" Text="Stickers and charm" Classes="soft" Margin="0,0,0,2"/>
+                        <TextBlock x:Name="PlaceHint" Classes="muted" TextWrapping="Wrap" FontSize="11.5"
+                                   Text="Click a sticker or the charm to select it, drag it to move it. A sticker turns by its corner dots. Click a free slot to add one."/>
+                        <StackPanel x:Name="PlaceFields" Spacing="4" IsVisible="False">
+                          <TextBlock x:Name="PlaceName" Foreground="#ececec" TextWrapping="Wrap" Margin="0,0,0,2"/>
+                          <ui:NumberField x:Name="PlaceX" Label="X" Minimum="-1" Maximum="1" Step="0.0005" Format="0.0000" Relative="True" ToolTip.Tip="Sideways from the slot (arrow keys left and right)"/>
+                          <ui:NumberField x:Name="PlaceY" Label="Y" Minimum="-1" Maximum="1" Step="0.0005" Format="0.0000" Relative="True" ToolTip.Tip="Down from the slot (arrow keys up and down)"/>
+                          <ui:NumberField x:Name="PlaceTurn" Label="Rotation" Minimum="-180" Maximum="180" Step="0.5" Format="0.0" Suffix="°" Relative="True" ToolTip.Tip="Turns the sticker (Shift + wheel; Ctrl while dragging a corner: steps of 15°)"/>
+                          <ui:NumberField x:Name="PlaceScrape" Label="Scrape" Minimum="0" Maximum="1" Step="0.001" Format="0.000" ToolTip.Tip="How far the sticker is scraped off"/>
+                          <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,0,0">
+                            <Button x:Name="PlaceReset" Content="Reset" ToolTip.Tip="Back to the slot's own place"/>
+                            <Button x:Name="PlaceChange" Content="Change…" ToolTip.Tip="Pick another sticker for this place"/>
+                            <Button x:Name="PlaceRemove" Content="Remove" ToolTip.Tip="Take the sticker off (Delete)"/>
+                          </StackPanel>
+                        </StackPanel>
+                        <StackPanel x:Name="CharmFields" Spacing="4" IsVisible="False">
+                          <TextBlock x:Name="CharmName" Foreground="#ececec" TextWrapping="Wrap" Margin="0,0,0,2"/>
+                          <Grid x:Name="CharmPatternRow" ColumnDefinitions="*,Auto">
+                            <ui:NumberField x:Name="CharmSeed" Label="Pattern" Minimum="0" Maximum="100000" Step="50" Snap="1" Format="0" Relative="True" ToolTip.Tip="0 to 100000: on many charms it changes the colours. Click to type it, drag to go through them (Shift: slowly)"/>
+                            <Button Grid.Column="1" x:Name="CharmDice" Content="Random" MinHeight="22" Height="22" Margin="4,0,0,0"/>
+                          </Grid>
+                          <Grid x:Name="CharmAnswerRow" ColumnDefinitions="Auto,*" IsVisible="False">
+                            <TextBlock Text="Answer" Classes="soft" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ui:Segmented Grid.Column="1" x:Name="CharmAnswer" Options="A,B,MID" ToolTip.Tip="What the ball says. For another one shake it, as in the game: turn the view quickly to and fro, or drag the charm that way"/>
+                          </Grid>
+                          <ui:NumberField x:Name="CharmX" Label="Along the gun" Minimum="-30" Maximum="50" Step="0.02" Format="0.00" Suffix="&quot;" Relative="True" ToolTip.Tip="Where the charm hangs, in the game's units (inches). It stays where the game lets charms hang"/>
+                          <ui:NumberField x:Name="CharmZ" Label="Height" Minimum="-20" Maximum="20" Step="0.02" Format="0.00" Suffix="&quot;" Relative="True" ToolTip.Tip="How high the charm hangs, in the game's units (inches)"/>
+                          <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,0,0">
+                            <Button x:Name="CharmReset" Content="Reset" ToolTip.Tip="Back to the weapon's own place for charms"/>
+                            <Button x:Name="CharmChange" Content="Change…" ToolTip.Tip="Pick another charm"/>
+                            <Button x:Name="CharmRemove" Content="Remove" ToolTip.Tip="Take the charm off (Delete)"/>
+                          </StackPanel>
+                        </StackPanel>
+                        <CheckBox x:Name="SlotsToggle" Content="Show free slots" IsChecked="True" Margin="0,4,0,0" ToolTip.Tip="Outline the empty sticker slots while the pointer is over the view"/>
+                        <Grid x:Name="GlitterRow" ColumnDefinitions="Auto,*" Margin="0,2,0,0" IsVisible="False">
+                          <TextBlock Text="Glitter" Classes="soft" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                          <ui:Segmented Grid.Column="1" x:Name="GlitterSize" Options="Big,Small" ToolTip.Tip="The size of the glitter flakes. Big: as when you inspect the item in the game. Small: as in first person. Another tab picks its own size, a click changes it"/>
+                        </Grid>
+                        <Rectangle Height="1" Fill="#232323" Margin="-10,6,-10,4"/>
+                      </StackPanel>
+                      <StackPanel x:Name="FinishPanel" Spacing="4">
+                        <TextBlock x:Name="FinishTitle" Text="Finish" Classes="soft" Margin="0,0,0,2"/>
+                        <ui:NumberField x:Name="StageWear" Bands="True" Label="Wear" Minimum="0" Maximum="1" Step="0.0001" Format="0.0000" Height="24"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                          <ui:NumberField x:Name="StageSeed" Label="Pattern" Minimum="0" Maximum="1000" Step="0.5" Snap="1" Format="0" Relative="True" ToolTip.Tip="0 to 1000. Click to type it, drag to go through the patterns (Shift: slowly)"/>
+                          <Button Grid.Column="1" x:Name="StageDice" Content="Random" MinHeight="22" Height="22" Margin="4,0,0,0"/>
+                        </Grid>
+                        <Rectangle Height="1" Fill="#232323" Margin="-10,6,-10,4"/>
+                      </StackPanel>
+                      <StackPanel x:Name="GlovePanel" Spacing="4" IsVisible="False">
+                        <TextBlock Text="Gloves" Classes="soft" Margin="0,0,0,2"/>
+                        <ui:NumberField x:Name="StageGloveWear" Bands="True" Label="Wear" Minimum="0" Maximum="1" Step="0.0001" Format="0.0000" Height="24"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                          <ui:NumberField x:Name="StageGloveSeed" Label="Pattern" Minimum="0" Maximum="1000" Step="0.5" Snap="1" Format="0" Relative="True" ToolTip.Tip="0 to 1000. Click to type it, drag to go through the patterns (Shift: slowly)"/>
+                          <Button Grid.Column="1" x:Name="StageGloveDice" Content="Random" MinHeight="22" Height="22" Margin="4,0,0,0"/>
+                        </Grid>
+                        <Rectangle Height="1" Fill="#232323" Margin="-10,6,-10,4"/>
+                      </StackPanel>
+                      <StackPanel x:Name="WeatherPanel" Spacing="4">
+                        <TextBlock Text="Weather" Classes="soft" Margin="0,0,0,2"/>
+                        <ui:NumberField x:Name="StageWet" Label="Wet" Minimum="0" Maximum="1" Step="0.01" Format="0.00" ToolTip.Tip="Rain on the item and the gloves"/>
+                        <ui:NumberField x:Name="StageFrost" Label="Frost" Minimum="0" Maximum="2" Step="0.01" Format="0.00" ToolTip.Tip="Frost on the item, as in the game (above 1: thicker). Gloves take none while they are wet"/>
+                        <Rectangle Height="1" Fill="#232323" Margin="-10,6,-10,4"/>
+                      </StackPanel>
+                      <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap" LineHeight="16"
+                                 Text="Drag: turn the item&#10;Wheel: zoom&#10;Shift + right drag: move the view&#10;. (full stop): go to the selected sticker or charm"/>
+                    </StackPanel>
+                  </ScrollViewer>
+                </Border>
+              </Grid>
+              <StackPanel x:Name="EmptyState" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" Margin="0,0,0,40">
+                <TextBlock x:Name="EmptyText" Text="" Classes="soft" HorizontalAlignment="Center"/>
+                <Button x:Name="EmptyAll" HorizontalAlignment="Center"/>
+                <Button x:Name="EmptyClear" HorizontalAlignment="Center"/>
+              </StackPanel>
+              <Border x:Name="Loading" Background="{StaticResource PanelBg}" CornerRadius="0,0,4,4" IsVisible="True">
+                <StackPanel x:Name="LoadingPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                  <TextBlock x:Name="LoadingText" Text="Reading the game files" Foreground="#cfcfcf" HorizontalAlignment="Center"/>
+                  <ProgressBar IsIndeterminate="True" Width="220" x:Name="LoadingBar"/>
+                  <Button x:Name="ChooseCs2" Content="Choose the Counter-Strike 2 folder" IsVisible="False" HorizontalAlignment="Center"/>
+                </StackPanel>
+              </Border>
+            </Grid>
+          </Grid>
+        </Border>
+      </Grid>
+    </Grid>
+
+    <!-- ============================================================ status bar -->
+    <Border Grid.Row="2" Background="{StaticResource BarBg}" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Height="24" Padding="10,0">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock x:Name="StatusText" Text="" Classes="soft" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,20,0"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+          <Button x:Name="UpdateButton" Classes="link" IsVisible="False">
+            <TextBlock x:Name="UpdateText" FontSize="11.5"/>
+          </Button>
+          <TextBlock x:Name="LinkText" Text="Blender not connected" Classes="soft" FontSize="11.5"/>
+          <TextBlock x:Name="VersionText" Text="" Classes="muted" FontSize="11.5"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

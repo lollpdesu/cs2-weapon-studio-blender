@@ -7,7 +7,6 @@ the same places on it."""
 import re
 
 import bpy
-from mathutils import Vector
 
 from . import browser as br
 from . import cs2data as cd
@@ -123,11 +122,11 @@ def _change_model(context, game, weapon, key, legacy, painted, wg):
             place = importer.attachment_matrix(b) @ importer.attachment_matrix(a).inverted() @ part.matrix_basis
             importer._to_bone(part, arm, bones.get(att), b)
             part.matrix_basis = place
-    a, b = (importer._attachment(model, "keychain", x)[1] for x in (was, legacy))
     for charm in sb.weapon_charms(weapon):
-        if a is not None and b is not None:
-            charms.resettle(weapon, charm, Vector((importer.to_blender(b[:3, 3]) - importer.to_blender(a[:3, 3])).tolist()))
+        charms.resettle(weapon, charm, model, was, legacy)
         charms._STATE.pop(charm.name, None)
+        context.view_layer.update()
+        charms.hang_still(charm, context.scene)
     if wg is not None:
         _move_stickers(context, wg, key, was, legacy)
 
@@ -165,7 +164,9 @@ def _gloves(game, data, obj, pid, wear, seed):
     if pid and finish is None:
         raise ii.ImportProblem("The files of this finish aren't in this CS2 install")
     gloves.forget(obj)
-    old = [s.material for s in obj.material_slots if s.material is not None]
+    # (an agent's gloves can show a piece of bare arm: that keeps its skin)
+    slots = [s for s in obj.material_slots if s.material is None or "/bare_arms/" not in str(s.material.get("cs2_source", ""))]
+    old = [s.material for s in slots if s.material is not None]
     lo, hi = gloves.wear_range(data, pid)
     asked = wear
     if not obj.cs2studio_float_unlocked:
@@ -174,8 +175,8 @@ def _gloves(game, data, obj, pid, wear, seed):
     new = gloves.finish_materials(game, m["materials"], finish, label, wear, seed,
                                   int(obj.get("cs2_glove_res", gloves.BAKE_SIZE)))
     for i, mat in enumerate(new):
-        if i < len(obj.material_slots):
-            obj.material_slots[i].material = mat
+        if i < len(slots):
+            slots[i].material = mat
         else:
             obj.data.materials.append(mat)
     obj["cs2_skin_wear"], obj["cs2_skin_seed"] = wear, seed

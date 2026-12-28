@@ -1,0 +1,99 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:CS2WeaponStudio.Ui"
+        x:Class="CS2WeaponStudio.SettingsWindow"
+        Title="Settings" Width="560" SizeToContent="Height" CanResize="False" WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" Background="{StaticResource PanelBg}" FontSize="12">
+  <ScrollViewer x:Name="Scroll" HorizontalScrollBarVisibility="Disabled">
+  <StackPanel Margin="16,14,16,14" Spacing="12">
+    <StackPanel Spacing="6">
+      <TextBlock Text="Counter-Strike 2" Classes="head"/>
+      <TextBox x:Name="Cs2Path" IsReadOnly="True"/>
+      <TextBlock x:Name="Cs2State" Classes="muted" TextWrapping="Wrap"/>
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <Button x:Name="BrowseButton" Content="Choose Folder…"/>
+        <Button x:Name="DetectButton" Content="Find Automatically"/>
+      </StackPanel>
+    </StackPanel>
+    <Rectangle Height="1" Fill="#1e1e1e"/>
+
+    <StackPanel Spacing="6">
+      <TextBlock Text="Interface" Classes="head"/>
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <TextBlock Text="UI scale" Classes="soft" VerticalAlignment="Center" Margin="0,0,4,0"/>
+        <ComboBox x:Name="ScaleBox" Width="90"/>
+      </StackPanel>
+      <TextBlock x:Name="ScaleNote" Classes="muted" TextWrapping="Wrap"/>
+    </StackPanel>
+    <Rectangle Height="1" Fill="#1e1e1e"/>
+
+    <StackPanel Spacing="6">
+      <TextBlock Text="3D view" Classes="head"/>
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <TextBlock Text="Frame rate" Classes="soft" VerticalAlignment="Center" Margin="0,0,4,0"/>
+        <ComboBox x:Name="RateBox" Width="160"/>
+      </StackPanel>
+      <TextBlock x:Name="RateNote" Classes="muted" TextWrapping="Wrap"/>
+    </StackPanel>
+    <Rectangle Height="1" Fill="#1e1e1e"/>
+
+    <StackPanel Spacing="6">
+      <TextBlock Text="Blender" Classes="head"/>
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <TextBlock Text="Port" Classes="soft" VerticalAlignment="Center" Margin="0,0,4,0"/>
+        <NumericUpDown x:Name="PortBox" Minimum="1024" Maximum="65535" Increment="1" FormatString="0" Width="90"/>
+        <Button x:Name="PortApply" Content="Apply"/>
+      </StackPanel>
+      <TextBlock Text="The add-on's preferences show the port it listens on (47615 unless changed). The program and the add-on only talk on this computer."
+                 Classes="muted" TextWrapping="Wrap"/>
+      <TextBlock x:Name="LinkState" Classes="soft" TextWrapping="Wrap"/>
+    </StackPanel>
+    <Rectangle Height="1" Fill="#1e1e1e"/>
+
+    <StackPanel Spacing="6">
+      <TextBlock Text="Textures" Classes="head"/>
+      <ui:Segmented x:Name="TextureSwitch" Options="In the .blend,In the .blend and a folder,Only in a folder"/>
+      <TextBlock x:Name="TextureNote" Classes="muted" TextWrapping="Wrap"/>
+      <StackPanel x:Name="TexturePanel" Spacing="6">
+        <TextBox x:Name="TexturePath" IsReadOnly="True"/>
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Button x:Name="TextureBrowse" Content="Choose Folder…"/>
+          <Button x:Name="TextureShow" Content="Saved Textures…"/>
+        </StackPanel>
+        <CheckBox x:Name="TextureAsk" Content="Ask every week whether to keep them"/>
+      </StackPanel>
+    </StackPanel>
+    <Rectangle Height="1" Fill="#1e1e1e"/>
+
+    <StackPanel Spacing="6">
+      <TextBlock Text="Start" Classes="head"/>
+      <CheckBox x:Name="LastBox" Content="Open the last item again"/>
+    </StackPanel>
+    <Rectangle Height="1" Fill="#1e1e1e"/>
+
+    <StackPanel Spacing="6">
+      <TextBlock Text="Updates" Classes="head"/>
+      <CheckBox x:Name="UpdateBox" Content="Update the program and the Blender add-on automatically"/>
+      <TextBlock x:Name="ProgramState" Classes="soft" TextWrapping="Wrap"/>
+      <TextBlock x:Name="AddonNote" Classes="soft" TextWrapping="Wrap"/>
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <Button x:Name="CheckButton" Content="Check Now"/>
+        <Button x:Name="AddonButton" Content="Install Add-on" IsVisible="False"/>
+      </StackPanel>
+      <TextBlock Text="New versions come from the project page on GitHub. The add-on is only installed while Blender is closed, and Blender's preferences are never changed. Apart from this, the internet is only used to read a Steam inventory you paste."
+                 Classes="muted" TextWrapping="Wrap"/>
+    </StackPanel>
+    <Rectangle Height="1" Fill="#1e1e1e"/>
+
+    <StackPanel Spacing="4">
+      <TextBlock x:Name="AboutText" Classes="head"/>
+      <TextBlock Text="Free software under GPL-3.0-or-later. Not affiliated with or endorsed by Valve." Classes="muted" TextWrapping="Wrap"/>
+      <Button x:Name="ProjectButton" Classes="link" HorizontalAlignment="Left" Margin="0,2,0,0">
+        <TextBlock Text="github.com/lollpdesu/cs2-weapon-studio-blender"/>
+      </Button>
+    </StackPanel>
+
+    <Button x:Name="CloseButton" Content="Close" HorizontalAlignment="Right" MinWidth="80" HorizontalContentAlignment="Center" IsDefault="True" IsCancel="True"/>
+  </StackPanel>
+  </ScrollViewer>
+</Window>

@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "cs2_weapon_studio"
-version = "2.2.2"
+version = "3.0.0"
 name = "CS2 Weapon Studio"
 tagline = "CS2 weapons, skins, gloves, stickers and charms"
 maintainer = "Lollp"
@@ -18,3 +18,4 @@ tags = ["Import-Export", "Material", "Node"]
 
 [permissions]
 files = "Read the CS2 game files, cache item list, textures and icons"
+network = "Local link to the CS2 Weapon Studio program, 127.0.0.1 only"

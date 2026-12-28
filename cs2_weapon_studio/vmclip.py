@@ -124,6 +124,15 @@ class Clip:
             if e.get("_class") == "CNmSoundEvent":
                 t = (e.get("m_flStartTime") or {}).get("m_flValue", 0.0)
                 self.events.append((float(t) * self.duration, e.get("m_name", "")))
+        # everything that happens: (seconds, "sound", name) and (seconds, "effect", file, setup of its points, attachment, tags)
+        self.cues = [(t, "sound", str(n)) for t, n in self.events if n]
+        for e in d.get("m_events") or []:
+            if e.get("_class") == "CNmParticleEvent" and str(e.get("m_type")).startswith("Create"):
+                t = float((e.get("m_flStartTime") or {}).get("m_flValue", 0.0)) * self.duration
+                fx = str(e.get("m_hParticleSystem") or "").split(":", 1)[-1].strip('"')
+                if fx:
+                    setup = str(e.get("m_config") or "") if e.get("m_type") == "Create_CFG" else ""
+                    self.cues.append((t, "effect", fx, setup, str(e.get("m_attachmentPoint0") or ""), str(e.get("m_tags") or "")))
 
     @property
     def fps(self):
@@ -218,6 +227,15 @@ def weapon_clips(game, skeleton):
                 owner[c] = _OWNER_CACHE[ck]
         if any(owner[c] == skeleton for c in clips):
             out += [c for c in clips if owner[c] in (skeleton, "") and c not in out]
+    if skeleton in ("c4", "healthshot"):
+        # most of theirs are only in the shared graph
+        for c in _clips_of_graph(game, GRAPH_DIR + "/viewmodel.vnmgraph_c"):
+            ck = (key[0], c)
+            if ck not in _OWNER_CACHE:
+                _OWNER_CACHE[ck] = _weapon_skeleton_of(game, c)
+            if _OWNER_CACHE[ck] == skeleton and c not in out:
+                out.append(c)
+        out.sort()
     _CLIPS_CACHE[key] = out
     return out
 
@@ -229,7 +247,7 @@ def nice_names(paths):
         n = p.rsplit("/", 1)[-1].split(".", 1)[0]
         n = re.sub(r"_[a-z0-9]+$", "", n) if "_" in n else n
         n = re.sub(r"^lookat0?(\d+)", r"inspect \1", n)
-        n = re.sub(r"([a-z])(\d+)$", r"\1 \2", n)
+        n = re.sub(r"([a-z])(\d+)$", r"\1 \2", n).replace("pullpin", "pull pin").replace("throwcharge", "throw charge")
         return n.replace("_", " ").strip().title()
     names = [one(p) for p in paths]
     return [n if names.count(n) == 1 else p.rsplit("/", 1)[-1].split(".", 1)[0] for n, p in zip(names, paths)]

@@ -22,9 +22,10 @@ FIXED = ("Holographic", "Glitter", "Foil Using Glitter Mask", "Self Illum", "Met
          "Legacy Tint Multiply", "Clamp Spectrum V", "Paper Backing", "Preserve Roughness", "UV Placement",
          "Layer Over Base Shader", "Standard Normal Maps", "DirectX Normals", "Base Normal Hemi-Oct",
          "Base Normal DirectX", "Invert Glitter Mask", "Wear Mask From Sticker Alpha", "Tint Saturate", "Wear Bias X",
-         "Wear Bias Y", "Wear Scratches")
+         "Wear Bias Y", "Wear Scratches", "Metalness Bias", "Half Metal", "Point Holo")
 # inputs the add-on itself sets or connects: they stay even when the sticker doesn't use them
-KEEP = ("Sticker UV", "Base Shader", "Base Normal", "Base Normal Strength", "Weapon Sticker Mask", "Wear", "Slot X",
+KEEP = ("Sticker UV", "Base Shader", "Base Normal", "Base Normal Strength", "Weapon Sticker Mask", "Weapon Cavity", "Occlusion",
+        "Soft Occlusion", "Wear", "Slot X",
         "Slot Y", "Slot Scale", "Rotation", "Enable Sticker")
 
 _FOLD = {"ADD": lambda x, y: x + y, "SUBTRACT": lambda x, y: x - y, "MULTIPLY": lambda x, y: x * y, "MAXIMUM": max,
@@ -250,7 +251,7 @@ class _Graph:
 
 def _simplify(g, const):
     for item in list(g.interface.items_tree):
-        if item.item_type == 'SOCKET' and item.in_out == 'OUTPUT' and item.name != "BSDF":
+        if item.item_type == 'SOCKET' and item.in_out == 'OUTPUT' and item.name not in ("BSDF", "Occlusion"):
             g.interface.remove(item)
     _Graph(g, const).run()
     gin = next(n for n in g.nodes if n.bl_idname == 'NodeGroupInput')

@@ -217,9 +217,9 @@ def _effects(game, nt, ev, target, uv, surf):
     # the flakes tile over the weapon's UVs: 1.75 x glitter scale x the weapon's UV scale
     tile = 1.75 * _num(t, "g_fGlitterScale", 10.0) * _num(t, "g_flUvScale1", 1.0)
     sc = nt.nodes.new("ShaderNodeVectorMath")
-    sc.operation = 'SCALE'
+    sc.operation = 'MULTIPLY_ADD'
     sc.location = (-150, -700)
-    sc.inputs["Scale"].default_value = tile
+    sc.inputs[1].default_value, sc.inputs[2].default_value = (tile, tile, 0.0), (0.0, 1.0 - tile, 0.0)      # the game counts rows from the top
     nt.links.new(uv.outputs["UV"], sc.inputs[0])
     tn = nt.nodes.new("ShaderNodeTexImage")
     tn.image = img
@@ -276,6 +276,8 @@ def apply_skin(game, obj, compmat_path, seed, wear, skin_name="", kit_range=(0.0
     obj["cs2_wear_min"] = lo
     obj["cs2_wear_max"] = hi
     remember_wear(obj, asked)
+    from . import glitter
+    glitter.refresh(obj)
     return replaced
 
 

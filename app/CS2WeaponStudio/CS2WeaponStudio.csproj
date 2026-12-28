@@ -1,0 +1,98 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>CS2WeaponStudio</AssemblyName>
+    <RootNamespace>CS2WeaponStudio</RootNamespace>
+    <Version>3.0.0</Version>
+    <Product>CS2 Weapon Studio</Product>
+    <Copyright>Copyright (C) 2026 Lollp</Copyright>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+  </PropertyGroup>
+  <!-- release builds: one self-contained, trimmed, compressed file; no debug symbols -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishTrimmed>true</PublishTrimmed>
+    <!-- compiled ahead: the window is there in half the time, for 14 MB more -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <TrimMode>partial</TrimMode>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <EventSourceSupport>false</EventSourceSupport>
+    <AutoreleasePoolSupport>false</AutoreleasePoolSupport>
+  </PropertyGroup>
+  <Target Name="DropDebugSymbols" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
+  <!-- the Blender add-on that belongs to this version, as the package Blender installs -->
+  <PropertyGroup>
+    <AddonSource>$(MSBuildThisFileDirectory)..\..\cs2_weapon_studio\</AddonSource>
+    <AddonStage>$(MSBuildThisFileDirectory)obj\addon\</AddonStage>
+    <AddonZip>$(MSBuildThisFileDirectory)obj\addon.zip</AddonZip>
+  </PropertyGroup>
+  <ItemGroup>
+    <AddonFile Include="$(AddonSource)**\*" Exclude="$(AddonSource)**\__pycache__\**;$(AddonSource)**\*.pyc;$(AddonSource)**\*.blend1;$(AddonSource)**\*.zip" />
+  </ItemGroup>
+  <Target Name="PackAddon" Inputs="@(AddonFile);$(MSBuildThisFileFullPath)" Outputs="$(AddonZip)">
+    <RemoveDir Directories="$(AddonStage)" />
+    <Copy SourceFiles="@(AddonFile)" DestinationFiles="@(AddonFile->'$(AddonStage)%(RecursiveDir)%(Filename)%(Extension)')" />
+    <ZipDirectory SourceDirectory="$(AddonStage)" DestinationFile="$(AddonZip)" Overwrite="true" />
+  </Target>
+  <ItemGroup>
+    <EmbeddedResource Include="..\licenses\THIRD-PARTY-LICENSES.txt" LogicalName="licenses.txt" />
+  </ItemGroup>
+
+  <Target Name="EmbedAddon" DependsOnTargets="PackAddon" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <EmbeddedResource Include="$(AddonZip)" LogicalName="addon.zip" />
+    </ItemGroup>
+  </Target>
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\app.png;Assets\app.ico;Assets\mark.png" />
+    <EmbeddedResource Include="Assets\glove_params.txt" LogicalName="glove_params.txt" />
+    <!-- the grenades, the bomb and the healthshot: the game only has pictures of their CS:GO models (shared with the add-on) -->
+    <EmbeddedResource Include="..\..\cs2_weapon_studio\previews\*.png" LogicalName="preview/%(Filename).png" />
+    <EmbeddedResource Include="..\..\cs2_weapon_studio\previews\*.webp" LogicalName="preview/%(Filename).webp" />
+  </ItemGroup>
+  <!-- a build for testers names itself (-p:TestBuild="...") and opens the log window by itself; its errors are written out, with the lines -->
+  <PropertyGroup Condition="'$(TestBuild)' != ''">
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <DebugType>embedded</DebugType>
+    <PathMap>$(MSBuildThisFileDirectory)=/</PathMap>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TestBuild)' != ''">
+    <AssemblyMetadata Include="TestBuild" Value="$(TestBuild)" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Headless" Version="12.2.2" />
+    <PackageReference Include="ValveResourceFormat" Version="21.2.7894" />
+  </ItemGroup>
+  <!-- Linux: the native library has to be as new as SkiaSharp itself, which ValveResourceFormat raises. Avalonia alone brings an older one, and
+       the program would not start. The one that uses the system's fonts, not the reduced one -->
+  <ItemGroup Condition="$(RuntimeIdentifier.StartsWith('linux'))">
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.156.1" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.156.1" ExcludeAssets="all" />
+    <PackageReference Include="Avalonia.Wayland" Version="12.2.2" />
+    <!-- MP3 sounds: Windows has a decoder of its own -->
+    <PackageReference Include="NLayer" Version="3.1.1" />
+  </ItemGroup>
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux'))">
+    <DefineConstants>$(DefineConstants);WAYLAND;NLAYER</DefineConstants>
+  </PropertyGroup>
+</Project>

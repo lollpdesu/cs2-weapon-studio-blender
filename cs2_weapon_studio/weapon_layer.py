@@ -5,6 +5,7 @@ The weapon material gets one "CS2 Weapon Stickers" group between its shader and 
     weapon shader -> [BSDF]  CS2 Weapon Stickers  [Shader] -> Material Output
     sticker mask  -> [Mask]
     normal map    -> [NormalMap]
+    occlusion     -> [Occlusion]                    [Occlusion] -> the weapon's "CS2 AO Mix"
 
 Inside, every sticker slot is its own sticker group ("Slot 1 | ...", "Slot 2 | ..."), chained so each
 one is drawn over the result of the previous ones. The sticker UV comes from the weapon's second UV
@@ -22,6 +23,8 @@ MASK_NODE = "CS2 Sticker Mask"
 MASK_UV_NODE = "CS2 Sticker Mask UV"
 UV_NODE = "Sticker UV"
 SEP_NODE = "Mask R"
+CAVITY_SOCKET = "Cavity"
+CAVITY_NODE = "CS2 Sticker Cavity"
 
 
 def find_wrapper_node(mat):
@@ -53,6 +56,16 @@ def ensure_strength_socket(wg):
     except (AttributeError, TypeError):
         pass
     return True
+
+
+def ensure_cavity_socket(wg):
+    """The way for the weapon's cavity to every sticker. Added to wrappers made by older versions too."""
+    if any(it.item_type == 'SOCKET' and it.in_out == 'INPUT' and it.name == CAVITY_SOCKET for it in wg.interface.items_tree):
+        return
+    s = wg.interface.new_socket(CAVITY_SOCKET, in_out='INPUT', socket_type='NodeSocketFloat',
+                                description="The weapon's grooves (0) and raised parts (1), green channel of its sticker mask: "
+                                            "raised parts wear stickers off first. 0.5 = flat")
+    s.default_value, s.min_value, s.max_value = 0.5, 0.0, 1.0
 
 
 def _new_wrapper_group(mat):
@@ -112,6 +125,7 @@ def ensure_wrapper(mat, uv_name, wg=None):
         nt.links.new(node.outputs["Shader"], target)
     node.node_tree.nodes[UV_NODE].uv_map = uv_name
     connect_normal(mat, node)
+    connect_occlusion(mat, node)
     return node
 
 
@@ -161,9 +175,33 @@ def setup_gap_materials(weapon_obj, wg=None):
     return done
 
 
+MIP_NODE = "CS2 Sticker Base Normal"
+MIP_LEVEL = 3
+
+
+def _mip_image(img, kind="normal"):
+    """Mip 3 of the game texture behind `img` (an image the add-on loaded), or None. The weapon shader
+    reads the weapon's normal map under a sticker at max(sticker mip, 3): close up, that is mip 3."""
+    vtex = img.get("cs2_vtex")
+    if not vtex:
+        return None
+    try:
+        from . import browser as br, cs2data as cd, textures as tx
+        game = cd.Game.open(br.cs2_root(bpy.context))
+        raw = game.read(vtex if vtex.endswith("_c") else vtex + "_c")
+        if raw is not None and cd.texture_info(raw)["mips"] == 1:
+            return img                      # the file has no smaller level: the game reads the full one too
+        return tx.load_image(game, vtex, kind, MIP_LEVEL)
+    except Exception as e:
+        print("CS2 sticker: no mip %d of %s: %s" % (MIP_LEVEL, vtex, e))
+        return None
+
+
 def connect_normal(mat, wrapper_node):
-    """Feed the weapon's own normal map (the material's "Normal" image) into the stickers' NormalMap input,
-    so stickers follow the weapon's bumps. Imported weapons store it decoded to a regular (OpenGL) normal map."""
+    """Feed the weapon's own normal map into the stickers' NormalMap input, so stickers follow the weapon's
+    bumps. Like the game, the stickers get mip 3 of it (a 1/8 size image, smooth sampling); the weapon keeps
+    the full one. Without the game file behind it (older files), the full normal map. Imported weapons store
+    it decoded to a regular (OpenGL) normal map."""
     sock = wrapper_node.inputs.get("NormalMap")
     if sock is None or sock.is_linked:
         return False
@@ -172,13 +210,79 @@ def connect_normal(mat, wrapper_node):
                 and n.image is not None), None)
     if img is None:
         return False
-    nt.links.new(img.outputs["Color"], sock)
+    mip = _mip_image(img.image)
+    if mip is None:
+        nt.links.new(img.outputs["Color"], sock)
+        return True
+    tn = nt.nodes.get(MIP_NODE) or nt.nodes.new('ShaderNodeTexImage')
+    tn.name = MIP_NODE
+    tn.label = "Sticker Base Normal (mip %d)" % MIP_LEVEL
+    tn.image = mip
+    tn.interpolation = 'Linear'
+    tn.location = (img.location.x, img.location.y - 280)
+    src = next((l.from_socket for l in nt.links if l.to_socket == img.inputs["Vector"]), None)
+    if src is not None:
+        nt.links.new(src, tn.inputs["Vector"])
+    nt.links.new(tn.outputs["Color"], sock)
+    # mip 3 is the game's blur, at the game's full strength (0.1 stood in for it before)
+    if STRENGTH_SOCKET in wrapper_node.inputs:
+        wrapper_node.inputs[STRENGTH_SOCKET].default_value = 1.0
+    return True
+
+
+AO_SOCKET, SOFT_SOCKET = "Occlusion", "Soft Occlusion"
+SOFT_AO_NODE = "CS2 Sticker Soft AO"
+
+
+def ensure_ao_sockets(wg):
+    """The wrapper's way through for the weapon's occlusion. Added to wrappers made by older versions too."""
+    there = {(it.in_out, it.name) for it in wg.interface.items_tree if it.item_type == 'SOCKET'}
+    for name, tip in ((AO_SOCKET, "The weapon's ambient occlusion"),
+                      (SOFT_SOCKET, "The weapon's ambient occlusion at mip 3, which the game shades stickers with")):
+        if ('INPUT', name) not in there:
+            s = wg.interface.new_socket(name, in_out='INPUT', socket_type='NodeSocketFloat', description=tip)
+            s.default_value, s.min_value, s.max_value = 1.0, 0.0, 1.0
+    if ('OUTPUT', AO_SOCKET) not in there:
+        wg.interface.new_socket(AO_SOCKET, in_out='OUTPUT', socket_type='NodeSocketFloat',
+                                description="The occlusion with the stickers: goes into the weapon's CS2 AO Mix")
+
+
+def connect_occlusion(mat, wrapper_node):
+    """Lead the weapon's occlusion through the stickers, as the game does: softer under a sticker, with a thin shadow
+    along its edge. Without the game file behind it (older files) the weapon's own stays on everything."""
+    nt = mat.node_tree
+    mix = nt.nodes.get(AO_MIX)
+    if mix is None or not mix.inputs[0].links:
+        return False
+    src = mix.inputs[0].links[0].from_socket
+    if src.node == wrapper_node:
+        return True
+    if src.node.bl_idname != 'ShaderNodeTexImage' or src.node.image is None:
+        return False
+    soft = _mip_image(src.node.image, "data")
+    if soft is None:
+        return False
+    ensure_ao_sockets(wrapper_node.node_tree)
+    relink(wrapper_node.node_tree)
+    tn = nt.nodes.get(SOFT_AO_NODE) or nt.nodes.new('ShaderNodeTexImage')
+    tn.name = SOFT_AO_NODE
+    tn.label = "Sticker Soft AO (mip %d)" % MIP_LEVEL
+    tn.image = soft
+    tn.interpolation = 'Linear'
+    tn.location = (src.node.location.x, src.node.location.y + 280)
+    if src.node.inputs["Vector"].links:
+        nt.links.new(src.node.inputs["Vector"].links[0].from_socket, tn.inputs["Vector"])
+    nt.links.new(src, wrapper_node.inputs[AO_SOCKET])
+    nt.links.new(tn.outputs["Color"], wrapper_node.inputs[SOFT_SOCKET])
+    nt.links.new(wrapper_node.outputs[AO_SOCKET], mix.inputs[0])
     return True
 
 
 def relink(wg):
     """Chain the slot groups in slot order and connect the shared inputs."""
     ensure_strength_socket(wg)
+    ensure_ao_sockets(wg)
+    ensure_cavity_socket(wg)
     gi = next(n for n in wg.nodes if n.bl_idname == 'NodeGroupInput')
     go = next(n for n in wg.nodes if n.bl_idname == 'NodeGroupOutput')
     uv, sep = wg.nodes[UV_NODE], wg.nodes[SEP_NODE]
@@ -186,7 +290,7 @@ def relink(wg):
     gi.location = (-600, 0)
     uv.location = (-600, -260)
     sep.location = (-600, -380)
-    prev = gi.outputs["BSDF"]
+    prev, shade = gi.outputs["BSDF"], gi.outputs[AO_SOCKET]
     for i, n in enumerate(slots):
         wg.links.new(prev, n.inputs["Base Shader"])
         wg.links.new(uv.outputs["UV"], n.inputs["Sticker UV"])
@@ -194,9 +298,16 @@ def relink(wg):
         if "Base Normal Strength" in n.inputs:
             wg.links.new(gi.outputs[STRENGTH_SOCKET], n.inputs["Base Normal Strength"])
         wg.links.new(sep.outputs[0], n.inputs["Weapon Sticker Mask"])
+        if "Weapon Cavity" in n.inputs:
+            wg.links.new(gi.outputs[CAVITY_SOCKET], n.inputs["Weapon Cavity"])
+        if AO_SOCKET in n.outputs and SOFT_SOCKET in n.inputs:
+            wg.links.new(shade, n.inputs[AO_SOCKET])
+            wg.links.new(gi.outputs[SOFT_SOCKET], n.inputs[SOFT_SOCKET])
+            shade = n.outputs[AO_SOCKET]
         n.location = (-300 + i * 320, 200)
         prev = n.outputs["BSDF"]
     wg.links.new(prev, go.inputs["Shader"])
+    wg.links.new(shade, go.inputs[AO_SOCKET])
     go.location = (-300 + len(slots) * 320, 0)
 
 
@@ -240,7 +351,26 @@ def apply_mask(mat, wrapper_node, image, uv_name, weapon_label):
     uvn.uv_map = uv_name
     nt.links.new(uvn.outputs["UV"], tex.inputs["Vector"])
     nt.links.new(tex.outputs["Color"], wrapper_node.inputs["Mask"])
+    if CAVITY_SOCKET in wrapper_node.inputs and image.get("cs2_cavity"):
+        sep = nt.nodes.get(CAVITY_NODE)
+        if sep is None:
+            sep = nt.nodes.new('ShaderNodeSeparateColor')
+            sep.name = sep.label = CAVITY_NODE
+            sep.hide = True
+            sep.location = (tex.location.x + 160, tex.location.y - 300)
+        nt.links.new(tex.outputs["Color"], sep.inputs["Color"])
+        nt.links.new(sep.outputs[1], wrapper_node.inputs[CAVITY_SOCKET])
     return True
+
+
+def _metal_bias(context, mat):
+    """How fast the matte colour goes towards metal on this weapon (its material's value)."""
+    from . import browser as br
+    from . import composite as cp
+    from . import cs2data as cd
+    src = mat.get("cs2_source")
+    params = cp.material_params(cd.Game.open(br.cs2_root(context)), src) if src else None
+    return float((params or {}).get("g_flMetalnessTransitionBias", 2.0))
 
 
 def sticker_materials(weapon_obj, game=None):
@@ -305,6 +435,7 @@ def place_sticker(context, weapon_obj, key, slot, slot_data, uv_name, sticker, s
     g[NESTED_TAG] = 1
     g["cs2_images"] = images
     g["cs2_sticker_material"] = mat_path
+    g["cs2_perfect_world"] = cd.perfect_world_on()      # for repair.py
     sun = next((o for o in context.scene.objects if o.type == 'LIGHT' and o.data.type == 'SUN'), None)
     if sun is not None:
         g["cs2_sun"] = sun
@@ -319,11 +450,15 @@ def place_sticker(context, weapon_obj, key, slot, slot_data, uv_name, sticker, s
     br.apply_material_values(node, vmat, images, state.wear if wear is None else wear)
     x, y, scale, rot = slot_data["x"], slot_data["y"], slot_data["scale"], slot_data["rotation"]
     for name, val in (("Wear Mask From Sticker Alpha", from_alpha), ("Layer Over Base Shader", 1.0),
-                      ("UV Placement", 1.0), ("Slot X", x), ("Slot Y", y), ("Slot Scale", scale), ("Rotation", rot)):
+                      ("UV Placement", 1.0), ("Metalness Bias", _metal_bias(context, mat)), ("Slot X", x), ("Slot Y", y), ("Slot Scale", scale), ("Rotation", rot)):
         node.inputs[name].default_value = val
+    if vmat["ints"].get("g_bGlitterSticker0"):
+        node["cs2_glitter"] = 1
     g = lean.trim(g, node)
     set_sun_driver(g, sun)
     relink(wrapper.node_tree)
+    from . import glitter
+    glitter.refresh(glitter.weapon_of(weapon_obj))
 
     if legacy is None:
         legacy = getattr(state, "model", 'HD') == 'LEGACY'

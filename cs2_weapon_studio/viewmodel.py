@@ -13,6 +13,7 @@ import numpy as np
 from mathutils import Matrix
 
 from . import cs2data as cd
+from . import firing
 from . import importer
 from . import meshdata as md
 from . import vmclip as vc
@@ -27,6 +28,9 @@ DEFAULT_VIEW = (68.0, 2.5, 0.0, -1.5)
 
 ARMS_MESH = "firstperson_default_gloves_arms"
 SLEEVES_MESH = "firstperson_sleeves"
+# Viewmodels are put together in the program; Blender only shows what one changes on them afterwards. True brings the
+# controls for building them (Viewmodel Mode, the Agents section, "Viewmodel" next to inspect links) back.
+BUILD_HERE = False
 PREFERRED_ACTIONS = ("Inspect 1", "Idle", "Draw")
 
 
@@ -112,11 +116,13 @@ def weapon_skeleton(game, key):
 
 # ---------------------------------------------------------------------- rig
 
-def _add_weapon_bones(context, rig, wsk):
+def _add_weapon_bones(context, rig, wsk, helper=None, free=False):
     """Bones of the weapon skeleton under the rig's "wpn" bone, at the weapon's reference pose. Returns
-    {weapon bone name: rig bone name}."""
+    {weapon bone name: rig bone name}. free: they stand beside the others instead. helper: one more bone, for what the clips say beside the movement
+    (the bomb's display and lamp, the molotov's fire)."""
+    from . import utility
     data = rig.data
-    wpn = data.bones.get("wpn")
+    wpn = data.bones.get("wpn") if not free else None
     # the rig's wpn rest back in Source model space, so the weapon chain composes in Source space
     wpn_src = _from_armature(np.array(wpn.matrix_local)) if wpn is not None else np.eye(4)
     local = _locals(wsk.ref_pos[None], wsk.ref_rot[None], wsk.ref_scale[None])
@@ -136,13 +142,19 @@ def _add_weapon_bones(context, rig, wsk):
             names[n] = name
         for i, n in enumerate(wsk.bones):
             p = wsk.parents[i]
-            parent = names[wsk.bones[p]] if p >= 0 else ("wpn" if "wpn" in ebs else None)
+            parent = names[wsk.bones[p]] if p >= 0 else ("wpn" if wpn is not None else None)
             if parent:
                 ebs[names[n]].parent = ebs[parent]
                 ebs[names[n]].use_connect = False
+        if helper:
+            eb = ebs.new(helper)
+            eb.tail = (0.0, importer.BONE_LENGTH, 0.0)
+            eb.use_deform = False
     finally:
         bpy.ops.object.mode_set(mode='OBJECT')
         context.view_layer.objects.active = prev
+    if helper:
+        data.bones[helper].hide = True
     return names
 
 
@@ -261,6 +273,16 @@ def import_clips(context, game, rig, key, wnames):
         frames = clip.frames
         step = scene_fps / clip.fps
         act = _write_action(rig, "%s %s" % (ws.display(key), nice), targets, frames, step, rest, order)
+        if key == "c4":
+            from . import utility
+            utility.key_clip(game, rig, act, path, frames, step)
+        elif key == "molotov":
+            from . import molotov
+            molotov.key_clip(rig, act, path, frames, step, clip.fps)
+        try:
+            firing.write_moments(game, act, clip, key, path, scene_fps)
+        except (ValueError, KeyError, OSError) as e:        # a clip without its sounds is still a clip
+            print("CS2 clip events", path, e)
         act["cs2_clip"] = path
         act["cs2_clip_name"] = nice
         out.append((act, clip))
@@ -283,6 +305,7 @@ def set_action(context, rig, act):
     scene = context.scene
     scene.frame_start = int(act.frame_start)
     scene.frame_end = int(math.ceil(act.frame_end))
+    firing.changed(rig, scene)
     scene.frame_set(scene.frame_start)
 
 
@@ -642,32 +665,34 @@ def _drop(warm):
         del warm["cs2_viewmodel_home"]
 
 
+BODY_BONES = "Body (not used in first person)"
+
+
+def _hide_body(rig, actions, meshes):
+    """The arms come on the agent's whole skeleton. The bones of the body (spine, head, legs, pouches) have no mesh here
+    and no first-person clip moves them, so they would only lie around the scene: they go into a hidden bone collection."""
+    used = set()
+    for act in actions:
+        for bag in (b for layer in act.layers for strip in layer.strips for b in strip.channelbags):
+            used.update(fc.data_path.split('"')[1] for fc in bag.fcurves if fc.data_path.startswith('pose.bones["'))
+    if not used:
+        return
+    for me in meshes:
+        names = {g.index: g.name for g in me.vertex_groups}
+        used.update(names[i] for i in {g.group for v in me.data.vertices for g in v.groups if g.weight > 0.0} if i in names)
+    idle = [b for b in rig.data.bones if b.name not in used and not b.hide]
+    if not idle:
+        return
+    body = rig.data.collections.new(BODY_BONES)
+    for b in idle:
+        body.assign(b)
+    body.is_visible = False
+
+
 # ---------------------------------------------------------------------- import
 
-def import_viewmodel(context, game, weapon, agent_path, glove=None, camera=True, view=None, left=False):
-    """Arms of the agent (model path agent_path) holding an imported weapon (with its armature), wearing the glove
-    object `glove` (None: the agent's own gloves). camera: True (a new one), False (none) or a camera object to hang
-    the viewmodel under. Returns the rig."""
-    key = weapon.get("cs2_weapon")
-    warm = importer.armature_of(weapon)
-    if key not in ws.WEAPONS or warm is None:
-        raise RuntimeError("the viewmodel needs a weapon imported with its armature")
-    model = agent_model(game, agent_path)
-    title = "%s Viewmodel" % ws.display(key)
-    coll = weapon.users_collection[0] if weapon.users_collection else context.scene.collection
-
-    rig = importer._build_armature(context, coll, model, title + " Rig")
-    rig.location = context.scene.cursor.location
-    wsk = weapon_skeleton(game, key)
-    wnames = _add_weapon_bones(context, rig, wsk)
-    add_twists(rig, model)
-    rig["cs2_viewmodel"] = key
-    rig["cs2_agent"] = agent_path
-    for prop, value in zip(VIEW_PROPS.values(), view or DEFAULT_VIEW):
-        setattr(rig, prop, value)
-
-    rig["cs2_viewmodel_weapon"] = weapon
-
+def dress(context, coll, game, rig, model, title, glove):
+    """The agent's sleeves and hands on the rig, or the gloves in their place. Returns ([objects], the gloves or None)."""
     arms = model.mesh(ARMS_MESH) if ARMS_MESH in model.mesh_names else None
     skin_tone = _skin_tone(arms["materials"]) if arms else None
     parts = []
@@ -690,18 +715,57 @@ def import_viewmodel(context, game, weapon, agent_path, glove=None, camera=True,
             parts.append(fore)
     for p in parts:
         p["cs2_viewmodel_rig"] = rig
+    return parts, glove
 
+
+def import_viewmodel(context, game, weapon, agent_path, glove=None, camera=True, view=None, left=False):
+    """Arms of the agent (model path agent_path) holding an imported weapon (with its armature), wearing the glove
+    object `glove` (None: the agent's own gloves). camera: True (a new one), False (none) or a camera object to hang
+    the viewmodel under. Returns the rig."""
+    from . import molotov, utility
+    key = weapon.get("cs2_weapon")
+    warm = importer.armature_of(weapon)
+    if key not in ws.WEAPONS or warm is None:
+        raise RuntimeError("the viewmodel needs a weapon imported with its armature")
+    model = agent_model(game, agent_path)
+    title = "%s Viewmodel" % ws.display(key)
+    coll = weapon.users_collection[0] if weapon.users_collection else context.scene.collection
+
+    rig = importer._build_armature(context, coll, model, title + " Rig")
+    rig.location = context.scene.cursor.location
+    wsk = weapon_skeleton(game, key)
+    wnames = _add_weapon_bones(context, rig, wsk, {"c4": utility.BONE, "molotov": molotov.BONE}.get(key))
+    add_twists(rig, model)
+    rig["cs2_viewmodel"] = key
+    rig["cs2_agent"] = agent_path
+    for prop, value in zip(VIEW_PROPS.values(), view or DEFAULT_VIEW):
+        setattr(rig, prop, value)
+
+    rig["cs2_viewmodel_weapon"] = weapon
+
+    parts, glove = dress(context, coll, game, rig, model, title, glove)
     follow(warm, rig, {n: wnames[n] for n in warm.data.bones.keys() if n in wnames})
     warm["cs2_viewmodel_rig"] = rig
     _carry(warm, rig, wnames, wsk)
+    if key == "c4":
+        utility.follow_rig(weapon)
+    elif key == "molotov":
+        molotov.add_fire(context, game, rig, weapon)
 
     actions = import_clips(context, game, rig, key, wnames)
     for act, _clip in actions:
         act["cs2_viewmodel_rig"] = rig
+    if key != "molotov":                # (its fire is made above)
+        from . import effects
+        try:
+            effects.add(context, game, rig, weapon, wnames, [a for a, _c in actions])
+        except (ValueError, KeyError, IndexError, RuntimeError, OSError) as e:      # a viewmodel without its flash is still one
+            print("CS2 effects:", e)
     if actions:
         by_name = {a["cs2_clip_name"]: a for a, _c in actions}
         first = next((by_name[n] for n in PREFERRED_ACTIONS if n in by_name), actions[0][0])
         set_action(context, rig, first)
+        _hide_body(rig, [first], parts + ([glove] if glove is not None and glove.type == 'MESH' else []))
     cam = add_camera(context, coll, rig, title, camera if isinstance(camera, bpy.types.Object) else None) \
         if camera else None
     if cam is not None:
@@ -709,6 +773,10 @@ def import_viewmodel(context, game, weapon, agent_path, glove=None, camera=True,
         if context.scene.camera is None:
             context.scene.camera = cam
     rig.cs2studio_vm_left = left
+    from . import glitter
+    glitter.set_small(weapon, True)             # as the game draws it in first person
+    if key == "molotov":
+        utility.refresh(weapon, context)
     for o in context.selected_objects:
         o.select_set(False)
     weapon.select_set(True)
@@ -780,7 +848,13 @@ def _release_glove(rig):
 
 def remove(rig, keep_glove_link=False, keep=None):
     """Delete the viewmodel: rig, sleeves, arms, forearms, camera and its clips. The weapon and gloves stay."""
+    from . import firstperson
+    shared = firstperson.body_of(rig) is not None
+    if shared:
+        firstperson.apart(rig)
     weapon = weapon_of(rig)
+    for scene in bpy.data.scenes:
+        firing.clear(rig, scene)
     if weapon is not None:
         warm = importer.armature_of(weapon)
         if warm is not None:
@@ -795,19 +869,38 @@ def remove(rig, keep_glove_link=False, keep=None):
     for o in list(bpy.data.objects):
         if o is not rig and o is not keep and (o.get("cs2_viewmodel_rig") == rig or o.parent == rig):
             data = o.data
+            shown = o.animation_data.action if o.get("cs2_defusing") and o.animation_data is not None else None
             bpy.data.objects.remove(o)
-            if data is not None and data.users == 0 and isinstance(data, (bpy.types.Mesh, bpy.types.Camera)):
-                (bpy.data.meshes if isinstance(data, bpy.types.Mesh) else bpy.data.cameras).remove(data)
+            if shown is not None and shown.users == 0:
+                bpy.data.actions.remove(shown)
+            if isinstance(data, bpy.types.Curve) and data.users == 0:
+                bpy.data.curves.remove(data)
+            elif data is not None and data.users == 0 and isinstance(data, (bpy.types.Mesh, bpy.types.Camera, bpy.types.Light)):
+                (bpy.data.meshes if isinstance(data, bpy.types.Mesh) else bpy.data.cameras if isinstance(data, bpy.types.Camera)
+                 else bpy.data.lights).remove(data)
     arm_data = rig.data
     bpy.data.objects.remove(rig)
     if arm_data.users == 0:
         bpy.data.armatures.remove(arm_data)
+    from . import utility
+    if utility.is_bomb(weapon):
+        utility.follow_rig(weapon)          # the display shows its own setting again
+    elif weapon is not None and weapon.get("cs2_liquid_centre") is not None:
+        utility._level_size(weapon, None)
+    if shared:
+        for scene in bpy.data.scenes:
+            firstperson.clear(scene)
+
+
+FIRING = ("cs2studio_sound_on", "cs2studio_sound_volume", "cs2studio_fx_on", "cs2studio_fx_strength", "cs2studio_fx_seed")
 
 
 def rebuild(context, game, rig, agent_path=None, glove=False):
     """The viewmodel again with another agent and / or gloves (glove=False: keep the current ones), at the same
     clip and frame."""
     weapon = weapon_of(rig)
+    if rig.get("cs2_whole"):
+        raise RuntimeError("this is a whole agent: change it in the program and send it again")
     if weapon is None:
         raise RuntimeError("the viewmodel's weapon is gone")
     agent_path = agent_path or rig.get("cs2_agent")
@@ -819,6 +912,7 @@ def rebuild(context, game, rig, agent_path=None, glove=False):
     left = rig.cs2studio_vm_left
     from . import sequence
     seq = sequence.save(rig)
+    kept = {k: getattr(rig, k) for k in FIRING}
     # the camera stays (with whatever flight the user gave it); the new viewmodel hangs under it
     cam = camera_of(rig)
     if cam is not None and cam.parent == rig:
@@ -831,6 +925,8 @@ def rebuild(context, game, rig, agent_path=None, glove=False):
                            view=view, left=left)
     if cam is None:
         new.location = location
+    for k, v in kept.items():
+        setattr(new, k, v)
     if clip:
         act = next((a for a in clip_actions(new) if a.get("cs2_clip_name") == clip), None)
         if act is not None:
@@ -879,7 +975,7 @@ _ENUM_KEEP = []
 
 def _clip_items(self, context):
     rig = rig_of(self)
-    items = [(a.name, a.get("cs2_clip_name", a.name), "Play the first-person clip %s" % a.get("cs2_clip", ""), i)
+    items = [(a.name, a.get("cs2_clip_name", a.name), "Play %s" % a.get("cs2_clip", "").split("|")[0], i)
              for i, a in enumerate(clip_actions(rig))] if rig is not None else []
     _ENUM_KEEP[:] = items or [("NONE", "No Clips", "", 0)]
     return _ENUM_KEEP
@@ -904,7 +1000,7 @@ def _clip_set(self, value):
 def register():
     bpy.types.Object.cs2studio_clip = bpy.props.EnumProperty(
         name="Clip", items=_clip_items, get=_clip_get, set=_clip_set,
-        description="The first-person clip the viewmodel plays (the scene's frame range follows it)")
+        description="The clip that plays (the scene's frame range follows it)")
     for name, prop in view_props(_view_update).items():
         setattr(bpy.types.Object, name, prop)
     bpy.types.Object.cs2studio_vm_left = bpy.props.BoolProperty(
@@ -938,6 +1034,18 @@ def view_props(update=None):
 
 VIEW_HINTS = {"viewmodel_fov": "higher = gun smaller, more screen", "viewmodel_offset_x": "+ right / - left",
               "viewmodel_offset_y": "+ away / - closer", "viewmodel_offset_z": "+ up / - down"}
+
+
+def draw_small_view(layout, rig):
+    """The view of an imported viewmodel: the console values and the hand."""
+    if camera_of(rig) is None:
+        return
+    col = layout.column(align=True)
+    for pair in (("fov", "x"), ("y", "z")):
+        row = col.row(align=True)
+        for p in pair:
+            row.prop(rig, "cs2studio_vm_" + p)
+    col.prop(rig, "cs2studio_vm_left", toggle=True)
 
 
 def draw_view(layout, owner, prefix, left_prop):

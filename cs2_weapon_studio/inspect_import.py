@@ -127,10 +127,10 @@ def summary(obj, name):
 
 
 def import_item(context, item, stickers=True, armature=False, charms=True, model='DEFAULT', perfect_world=None,
-                glove_res=1024, uncapped=None):
+                glove_res=1024, uncapped=None, small_glitter=False):
     """Import an item (see _import_item). perfect_world: True / False for the whole item (skin, stickers, charm),
     None: the browser's toggle. glove_res: the bake resolution of gloves. uncapped: the wear may leave the float cap
-    (None: the lock of New Imports); the item keeps its cap unlocked."""
+    (None: the lock of New Imports); the item keeps its cap unlocked. small_glitter: flakes as in first person."""
     from . import own
     own.object_mode(context)
     if perfect_world is None:
@@ -142,6 +142,9 @@ def import_item(context, item, stickers=True, armature=False, charms=True, model
         result = _import_item(context, item, stickers, armature, charms, model, glove_res, uncapped)
     if uncapped and result[0] is not None:
         result[0].cs2studio_float_unlocked = True
+    if small_glitter and result[0] is not None and result[0].get("cs2_weapon"):
+        from . import glitter
+        glitter.set_small(result[0], True)
     from . import weather
     weather.apply_import(context, result[0])
     return result
@@ -155,11 +158,27 @@ def _import_item(context, item, stickers, armature, charms, model, glove_res, un
     data = _index(context)
     if str(item["defindex"]) in (data.get("gloves") or {}):
         return _import_gloves(context, item, data, t, glove_res, uncapped)
+    did = str(item["defindex"])
+    won = (data.get("trophies") or {}).get(did) or (data.get("coins") or {}).get(did)
+    if won is not None:
+        from . import trophy
+        obj = trophy.import_trophy(context, cd.Game.open(br.cs2_root(context)), item["defindex"], won, item.get("trophy_text"))
+        return obj, "%s (%.1f s)" % (summary(obj, obj.name)[0], time.time() - t), False
+    bird = (data.get("pets") or {}).get(did)
+    if bird is not None:
+        from . import pet
+        want = item.get("pet") or {}
+        # (a link has no number of its own for them)
+        look = item.get("paintseed") if want else None
+        obj, _body = pet.import_pet(context, cd.Game.open(br.cs2_root(context)), bird["key"], bird["name"], want.get("stage"), look, want.get("clips"), want.get("hat", ""))
+        return obj, "%s (%.1f s)" % (bird["name"], time.time() - t), False
     classname = (data.get("weapons") or {}).get(str(item["defindex"]))
     key = wl.key_for_classname(classname)
     if key is None:
         raise ImportProblem("The link is for %s, which can't be imported" % (classname or "item %d" % item["defindex"]))
     pid = int(item["paintindex"] or 0)
+    if wl.is_utility(key):          # whatever New Imports is set to
+        item = dict(item, stattrak=False, quality=4, customname=item.get("customname") if key == "c4" else "")
     legacy = uses_legacy(data, key, pid, model)
     kit = (data.get("paint_kits") or {}).get(str(pid))
     if pid and kit is None:
@@ -193,6 +212,12 @@ def _import_item(context, item, stickers, armature, charms, model, glove_res, un
         if not old:
             notes.append("no paintable material")
     weapon["cs2_paintindex"] = pid
+    if key == "c4":
+        from . import utility
+        utility.set_code(weapon, int(item.get("bomb_code") or 0))
+    if weapon.get("cs2_weapon") == "multimeter":
+        from . import defusing
+        weapon.cs2studio_wires = defusing.PAIRS[int(item.get("wires") or 0)]
     # later pattern changes read the same files (cs2data.Game.open(..., perfect_world=...))
     weapon["cs2_perfect_world"] = bool(getattr(game, "perfect_world", False))
 
@@ -235,6 +260,6 @@ def place_link_charms(context, game, weapon, item, data, missing):
                 missing.append("slab sticker %d" % kc["wrapped_sticker"])
         charms.import_charm(context, game, weapon, charm,
                             offset=(kc.get("offset_x", 0.0), kc.get("offset_y", 0.0), kc.get("offset_z", 0.0)),
-                            pattern=int(kc.get("pattern") or 0), sticker=sticker)
+                            pattern=int(kc.get("pattern") or 0), sticker=sticker, answer=int(kc.get("answer") or 0))
         hung += 1
     return hung

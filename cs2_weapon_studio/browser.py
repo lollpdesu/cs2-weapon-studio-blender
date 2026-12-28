@@ -97,6 +97,11 @@ def _uninstall_now(remove_cache):
     return None
 
 
+def _link_update(self, context):
+    from . import bridge
+    bridge.apply_prefs()
+
+
 class CS2STUDIO_Preferences(bpy.types.AddonPreferences):
     bl_idname = ADDON_ID
 
@@ -113,6 +118,22 @@ class CS2STUDIO_Preferences(bpy.types.AddonPreferences):
         name="Pack Textures", default=True,
         description="Keep the weapons', skins' and charms' textures inside the .blend, so it works on other computers "
                     "and without the add-on. Off: they are linked to the add-on's folder and the file stays small",
+    )
+    program_link: BoolProperty(
+        name="Link to the Desktop Program", default=True,
+        description="Let the CS2 Weapon Studio program on this computer send items to Blender. Listens on "
+                    "127.0.0.1 only, so nothing outside this computer can connect",
+        update=_link_update,
+    )
+    link_port: IntProperty(
+        name="Port", default=47615, min=1024, max=65535,
+        description="The local port the program connects to. Change it in the program too",
+        update=_link_update,
+    )
+    program_path: StringProperty(
+        name="Program", subtype='FILE_PATH',
+        description="Where the CS2 Weapon Studio program is (CS2WeaponStudio.exe, or the AppImage on Linux). Filled in "
+                    "the first time the program connects. Open CS2 Studio starts it",
     )
     auto_update: BoolProperty(
         name="Update Sticker List Automatically", default=True,
@@ -132,6 +153,14 @@ class CS2STUDIO_Preferences(bpy.types.AddonPreferences):
         layout.prop(self, "pack_textures")
         layout.prop(self, "prefer_substrate")
         layout.prop(self, "auto_update")
+        from . import bridge
+        row = layout.row(align=True)
+        row.prop(self, "program_link")
+        sub = row.row(align=True)
+        sub.enabled = self.program_link
+        sub.prop(self, "link_port")
+        layout.label(text=bridge.status(), icon='LINKED' if bridge._server["sock"] is not None else 'UNLINKED')
+        layout.prop(self, "program_path")
         layout.separator()
         row = layout.row()
         row.alert = True
@@ -168,6 +197,8 @@ def _index_key(vpk_file):
 
 def _set_index(data, key, new_ids=(), updated=0.0):
     global _COLLECTION_ITEMS
+    from . import weapon_list
+    weapon_list.add_looks(data.get("weapons"))
     _INDEX["data"], _INDEX["key"], _INDEX["error"] = data, key, ""
     _INDEX["new_ids"], _INDEX["updated"] = set(new_ids), updated
     items = [("ALL", "All Collections", "")]
@@ -363,7 +394,7 @@ def weapon_slots(context, key):
     ck = (game.vpk_file, os.path.getmtime(game.vpk_file), key)
     if ck not in _SLOT_CACHE:
         path = cd.weapon_model_path(game, ws.folder(key))
-        _SLOT_CACHE[ck] = cd.read_sticker_slots(game.read(path)) if path else []
+        _SLOT_CACHE[ck] = [ws.WHOLE] if key == 'sticker_backing' else cd.read_sticker_slots(game.read(path)) if path else []
     return _SLOT_CACHE[ck]
 
 
@@ -731,8 +762,27 @@ def load_sticker(context, sticker):
     return vmat, images, aspect
 
 
+def _hard_pixels(images):
+    """Whether a holo sticker has places where the game reads its mask in hard pixels: the hologram lies where the stored
+    glitter mask is black. Remembered on the image."""
+    holo, mask = images.get("tex_holo_mask"), images.get("tex_glitter_mask")
+    if holo is None or mask is None or tuple(holo.size) != tuple(mask.size):
+        return 0.0
+    if "cs2_hard_pixels" not in holo:
+        px = [np.empty(i.size[0] * i.size[1] * 4, np.float32) for i in (holo, mask)]
+        holo.pixels.foreach_get(px[0])
+        mask.pixels.foreach_get(px[1])
+        holo["cs2_hard_pixels"] = float(((px[0][::4] > 0.02) & (px[1][::4] < 0.5)).mean() > 0.0002)
+    return holo["cs2_hard_pixels"]
+
+
 def apply_material_values(node, vmat, images, wear):
     """Set the sticker group node's inputs from the compiled material (anything not set keeps the default)."""
+    on = {k: bool(vmat["ints"].get("g_b%sSticker0" % k)) for k in ("Glitter", "FoilUsingGlitterMask", "Metallic", "Holographic")}
+    for name, val in (("Half Metal", on["Glitter"] or on["FoilUsingGlitterMask"] or on["Metallic"] and on["Holographic"]),
+                      ("Point Holo", on["Holographic"] and _hard_pixels(images))):
+        if name in node.inputs:
+            node.inputs[name].default_value = float(val)
     if images.get("tex_glitter_mask") is not None and "Invert Glitter Mask" in node.inputs:
         node.inputs["Invert Glitter Mask"].default_value = 1.0  # compiled alpha: black = glitter
     values = {}
@@ -816,7 +866,7 @@ def _make_plane(context, name, aspect, size):
 
 
 def load_weapon_mask(context, key, legacy=False, vmat_path=None):
-    """The weapon's sticker mask as a packed grayscale image (red channel), or None if there is none.
+    """The weapon's sticker mask (red) and its cavity (green) as a packed image, or None if there is none.
 
     The game takes it from the weapon material's g_tStickerWepInputs, so that is read first when the
     material is known. Otherwise weapons/models/<weapon>/materials/stickers/ is searched: *_sticker_mask_hd*
@@ -845,7 +895,12 @@ def load_weapon_mask(context, key, legacy=False, vmat_path=None):
     if path is None:
         return None
     arr, _info = cd.read_texture(game.read(path))
-    return _make_image(_image_name(path, " R", game), np.ascontiguousarray(arr[..., 0]), 'Non-Color')
+    arr = np.array(arr)
+    arr[..., 2], arr[..., 3] = 0, 255
+    # (names hold 63 characters: the ending has to stay, older files have the same name with another one)
+    img = _make_image(_image_name(path, "", game)[:60] + " RG", np.ascontiguousarray(arr), 'Non-Color')
+    img["cs2_cavity"] = True
+    return img
 
 
 class CS2STUDIO_OT_import(bpy.types.Operator):

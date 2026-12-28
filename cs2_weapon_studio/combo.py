@@ -137,8 +137,9 @@ def state(context):
 
 
 def on(context):
+    from . import viewmodel
     wm = getattr(context, "window_manager", None)
-    return wm is not None and hasattr(wm, "cs2studio_combo") and wm.cs2studio_combo.active
+    return viewmodel.BUILD_HERE and wm is not None and hasattr(wm, "cs2studio_combo") and wm.cs2studio_combo.active
 
 
 # ---------------------------------------------------------------------- what the combo holds
@@ -195,7 +196,7 @@ def tile_count(context):
 def takes_charm(context):
     from . import weapon_slots
     c = state(context)
-    return c.weapon_source == 'CARD' and c.weapon_key in weapon_slots.WEAPONS
+    return c.weapon_source == 'CARD' and weapon_slots.takes_charm(c.weapon_key)
 
 
 def _catalog_entry(context, key, pid):
@@ -289,9 +290,9 @@ def entries(context, words, rarity, sort):
     gloves = c.step == 'GLOVES'
     out = []
     for s in cat["skins"]:
-        if s["key"].startswith("glove:") != gloves:
+        if s["key"].startswith(("trophy:", "coin:", "pet:")) or s["key"].startswith("glove:") != gloves:
             continue
-        if ui.weapon and s["key"] != ui.weapon:
+        if ui.weapon and wl.shelf(s["key"]) != ui.weapon:
             continue
         if not ui.weapon and not gloves and ui.category not in ('ALL', 'GLOVES') and s["cat"] != ui.category:
             continue
@@ -605,6 +606,10 @@ def _draw_selected(layout, context):
     if rig is None:
         return
     held = viewmodel.weapon_of(rig)
+    if rig.get("cs2_whole"):
+        from . import agent
+        agent.draw(layout, context, rig)
+        return
     box = layout.box()
     box.label(text="Viewmodel: %s" % (held.name if held is not None else rig.name), icon='OUTLINER_OB_ARMATURE')
     from . import weather
@@ -635,10 +640,10 @@ def draw_rail(layout, context):
             sb._rail_button(col, name, ui.category == ident and not ui.weapon, "category", ident, "SKINS",
                             sb.CATEGORY_ICON.get(ident, 'DOT'))
             if ui.category == ident:
-                for k in wl.in_category(ident):
+                for k, title in wl.shelves(ident):
                     row = col.row(align=True)
                     row.separator(factor=2.0)
-                    sb._rail_button(row, wl.display(k), ui.weapon == k, "weapon", k, "SKINS")
+                    sb._rail_button(row, title, ui.weapon == k, "weapon", k, "SKINS")
 
 
 def _rail(col, text, depress, group):

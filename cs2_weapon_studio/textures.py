@@ -11,6 +11,7 @@ Channel layouts of the csgo_weapon shader:
 
 import hashlib
 import os
+import re
 import struct
 import tempfile
 import uuid
@@ -101,11 +102,14 @@ def _vtex_c(path):
     return path if path.endswith("_c") else path + "_c"
 
 
-def decode(game, vtex):
-    """(rgba uint8 array top row first, info) of a game texture."""
+def decode(game, vtex, mip=0):
+    """(rgba uint8 array top row first, info) of a game texture; mip > 0 reads that stored mip level instead."""
     raw = game.read(_vtex_c(vtex))
     if raw is None:
         raise FileNotFoundError(vtex)
+    if mip > 0:
+        info = cd.texture_info(raw)
+        return cd.read_texture(raw, max(1, max(info["width"], info["height"]) >> mip))
     return cd.read_texture(raw)
 
 
@@ -126,15 +130,15 @@ def _convert(arr, kind):
     return arr[..., :3]                           # color / data: alpha is not opacity
 
 
-def cached_file(game, vtex, kind):
-    """Path of the cached PNG for a game texture, decoding it if needed."""
+def cached_file(game, vtex, kind, mip=0):
+    """Path of the cached PNG for a game texture, decoding it if needed (mip > 0: that stored mip level)."""
     base = _vtex_c(vtex).rsplit("/", 1)[-1][:-len(".vtex_c")]
     # the Perfect World layer has textures with the same names as the normal ones: cache them apart
     if game.layer_of(_vtex_c(vtex)):
         base += "_pw"
-    path = cache_path(cache_dir(), "%s_%s" % (base, kind))
+    path = cache_path(cache_dir(), "%s_%s%s" % (base, kind, "_mip%d" % mip if mip else ""))
     if not os.path.isfile(path):
-        arr, _info = decode(game, vtex)
+        arr, _info = decode(game, vtex, mip)
         write_png(_convert(arr, kind), path)
     return path
 
@@ -149,8 +153,66 @@ def pack_on():
     return bool(getattr(addon.preferences, "pack_textures", True)) if addon is not None else True
 
 
+SAVED = "cs2_saved"         # on an image that is linked to a file in the user's texture folder (saved.py): its path
+
+
+def _made_path(img):
+    """The add-on's own cached file of this image, or None. It is there as long as the cache is."""
+    if img.get("cs2_texture"):
+        return os.path.join(cache_dir(), img["cs2_texture"])
+    if img.get("cs2_source"):
+        safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in img["cs2_source"])
+        return cache_path(os.path.join(cache_dir("cache"), "textures"), safe)
+    return None
+
+
+def can_restore(img):
+    """Can the image be made again if its file is deleted?"""
+    path = _made_path(img)
+    return path is not None and (os.path.isfile(path) or bool(img.get("cs2_vtex")))
+
+
+def missing(img):
+    """Is this an image of the add-on's that neither the .blend nor the disk has any more?"""
+    return img.library is None and img.source == 'FILE' and img.packed_file is None and _tagged(img) \
+        and not os.path.isfile(bpy.path.abspath(img.filepath_raw))
+
+
+def _tagged(img):
+    return bool(img.get("cs2_texture") or img.get("cs2_source"))
+
+
+def restore(img, game=None):
+    """Load a missing image again: from the add-on's cache, else from the game. Returns True if it is there again."""
+    path = _made_path(img)
+    if path is None:
+        return False
+    if not os.path.isfile(path):
+        if not img.get("cs2_vtex") or game is None:
+            return False
+        m = re.search(r"_(raw_a|rgba|color|data|normal|position)(?:_mip(\d+))?\.png$", img["cs2_texture"])
+        if m is None:
+            return False
+        path = cached_file(game, img["cs2_vtex"], m.group(1), int(m.group(2) or 0))
+    space, alpha = img.colorspace_settings.name, img.alpha_mode
+    img.filepath_raw = path
+    img.reload()
+    img.colorspace_settings.name, img.alpha_mode = space, alpha
+    if SAVED in img:
+        del img[SAVED]
+    if pack_on():
+        img.pack()
+        neutral_path(img)
+    return True
+
+
 def pack(img):
     """Keep the image inside the .blend, without a path that names the user's folders."""
+    if img.get(SAVED) and img.packed_file is None:
+        if not missing(img):
+            return                              # linked to the user's texture folder on purpose
+        if restore(img):
+            return
     if img.packed_file is None:
         try:
             img.pack()
@@ -169,14 +231,15 @@ def neutral_path(img, name=""):
         setattr(x, prop, "//" + name)
 
 
-def load_image(game, vtex, kind="color"):
+def load_image(game, vtex, kind="color", mip=0):
     """Blender image for a game texture.
 
     kind: color / srgb (sRGB, no alpha), rgba / srgb_a (sRGB + alpha), data / raw (Non-Color),
     raw_a (Non-Color + alpha), normal (hemi-octahedral decoded to a regular normal map),
-    position (float position map as 16-bit Non-Color)."""
+    position (float position map as 16-bit Non-Color). mip > 0 loads that mip level of the game file
+    (Valve's own, as the GPU samples it)."""
     kind = SAME_KIND.get(kind, kind)
-    path = cached_file(game, vtex, kind)
+    path = cached_file(game, vtex, kind, mip)
     name = os.path.basename(path)
     img = bpy.data.images.get(name)
     if img is None or img.get("cs2_texture") != name or img.library is not None:
@@ -184,6 +247,7 @@ def load_image(game, vtex, kind="color"):
     if img is None:
         img = bpy.data.images.load(path, check_existing=True)
         img["cs2_texture"] = name
+        img["cs2_vtex"] = vtex
         try:
             img.colorspace_settings.name = "sRGB" if kind in SRGB_KINDS else "Non-Color"
         except TypeError:
@@ -220,7 +284,18 @@ def icon_file(game, vtex):
     """Cached PNG of a panorama image (stored in the game as an embedded PNG or as a regular texture)."""
     # the file name (shortened, Windows paths are limited to 260 characters) plus a hash of the full game
     # path: e.g. every tournament has its own .../navi_holo sticker
+    if vtex.startswith("previews/"):
+        # "previews/<name>|<the game's picture>": trophies (the game has one picture for all of them since 2015)
+        name, vtex = vtex.split("|", 1)
+        own = os.path.join(os.path.dirname(os.path.abspath(__file__)), *name.split("/")) + ".webp"
+        if os.path.isfile(own):
+            return own
     full = _vtex_c(vtex)
+    if "/base_weapons/" in full:
+        # grenades, the bomb and the healthshot: the game only has pictures of their CS:GO models
+        own = os.path.join(os.path.dirname(os.path.abspath(__file__)), "previews", full.rsplit("/", 1)[-1][:-len("_png.vtex_c")] + ".png")
+        if os.path.isfile(own):
+            return own
     base = full.rsplit("/", 1)[-1][:-len(".vtex_c")][:48]
     key = full + ("|pw" if game.layer_of(full) else "")      # Perfect World icons share the normal paths
     path = cache_path(cache_dir("icons"), "%s_%s" % (base, hashlib.md5(key.encode()).hexdigest()[:10]))

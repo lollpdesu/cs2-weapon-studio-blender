@@ -73,6 +73,17 @@ def _vbib_buffers(block_bytes):
     return vbs, ibs
 
 
+def _old_normals(b):
+    """Normals of two bytes: the signs of z and of the tangent's side are folded into x and y, which lie in an octant."""
+    x, y = b[:, 0].astype(np.float64) - 128.0, b[:, 1].astype(np.float64) - 128.0
+    down = x < 0
+    x, y = np.where(down, -x - 1.0, x) - 64.0, np.where(y < 0, -y - 1.0, y) - 64.0
+    left, back = x < 0, y < 0
+    x, y = np.where(left, -x - 1.0, x) / 63.0, np.where(back, -y - 1.0, y) / 63.0
+    v = np.stack([np.where(left, -x, x), np.where(back, -y, y), np.where(down, x + y - 1.0, 1.0 - x - y)], -1)
+    return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+
+
 def _vertex_arrays(vb):
     raw, stride, n = vb["raw"], vb["size"], vb["count"]
     out = {"positions": None, "uv0": None, "uv1": None, "normals": None, "bone_idx": None, "bone_w": None}
@@ -86,6 +97,8 @@ def _vertex_arrays(vb):
         elif sem == "NORMAL" and si == 0 and fmt == 42:        # R32_UINT compressed tangent frame
             out["normals"] = cd._decode_tangent_frame(
                 np.ndarray((n,), np.uint32, raw, off, (stride,)).copy()).astype(np.float64)
+        elif sem == "NORMAL" and si == 0 and fmt == 28:        # the older packing, two bytes each for normal and tangent
+            out["normals"] = _old_normals(np.ndarray((n, 2), np.uint8, raw, off, (stride, 1)))
         elif sem == "BLENDINDICES" and si == 0:
             # indices into the mesh's own bone list (MDAT m_skeleton.m_bones)
             if fmt == 30:                                      # R8G8B8A8_UINT

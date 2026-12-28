@@ -1,0 +1,22 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:CS2WeaponStudio.Ui"
+        x:Class="CS2WeaponStudio.LogWindow"
+        Title="Log - CS2 Weapon Studio" Width="760" Height="520" MinWidth="420" MinHeight="200"
+        Background="{StaticResource PanelBg}" FontSize="12">
+  <Grid RowDefinitions="Auto,*,Auto">
+    <DockPanel Margin="10,8,10,8" LastChildFill="True">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+        <Button x:Name="CopyButton" Content="Copy All"/>
+        <Button x:Name="SaveButton" Content="Save As…"/>
+      </StackPanel>
+      <CheckBox x:Name="ProblemsBox" Content="Only problems" VerticalAlignment="Center"/>
+    </DockPanel>
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" RowDefinitions="*,Auto" Background="#1d1d1d">
+      <ui:LogView x:Name="View"/>
+      <ScrollBar Grid.Column="1" x:Name="Down" Orientation="Vertical" AllowAutoHide="False" Visibility="Auto"/>
+      <ScrollBar Grid.Row="1" x:Name="Across" Orientation="Horizontal" AllowAutoHide="False" Visibility="Auto"/>
+    </Grid>
+    <TextBlock Grid.Row="2" x:Name="Note" Classes="muted" Margin="10,7,10,8" TextTrimming="CharacterEllipsis"/>
+  </Grid>
+</Window>

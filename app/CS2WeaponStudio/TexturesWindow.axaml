@@ -1,0 +1,22 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="CS2WeaponStudio.TexturesWindow"
+        Title="Saved Textures" Width="600" SizeToContent="Height" CanResize="False" WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" Background="{StaticResource PanelBg}" FontSize="12">
+  <StackPanel Margin="16,14,16,14" Spacing="10">
+    <TextBlock x:Name="Question" Classes="head" FontSize="14"/>
+    <TextBlock x:Name="Summary" Classes="soft" TextWrapping="Wrap"/>
+    <Border x:Name="DayList" Background="#232323" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="3">
+      <ScrollViewer MaxHeight="300" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="Days"/>
+      </ScrollViewer>
+    </Border>
+    <TextBlock x:Name="Warning" Foreground="#f0f0f0" TextWrapping="Wrap" IsVisible="False"/>
+    <CheckBox x:Name="AskBox" Content="Ask every week whether to keep them"/>
+    <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+      <Button x:Name="OpenButton" Content="Open Folder"/>
+      <Button Grid.Column="2" x:Name="DeleteButton" Content="Delete Selected" IsEnabled="False" Margin="0,0,6,0" ToolTip.Tip="Moves the textures of the selected days to the recycle bin"/>
+      <Button Grid.Column="3" x:Name="KeepButton" Content="Keep All" MinWidth="80" HorizontalContentAlignment="Center" IsDefault="True" IsCancel="True"/>
+    </Grid>
+  </StackPanel>
+</Window>

@@ -91,6 +91,17 @@ def add_ao(game, nt, ao_path, uv):
     return mix
 
 
+def _linear(c):
+    """A tint as light: the materials store it as a colour picker shows it."""
+    return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c[:3])
+
+
+def _weapon_reflection(vm, bsdf):
+    """What isn't metal on a weapon reflects 2 % straight on (an IOR of 1.33), not the usual 4 %. Its stickers keep 4 %."""
+    if vm["shader"].startswith("csgo_weapon") and "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.25
+
+
 def _set_blend(mat, mode):
     """Alpha blending that works in EEVEE (4.2+ and older) and Cycles."""
     for attr, val in (("surface_render_method", 'DITHERED' if mode == 'CLIP' else 'BLENDED'),
@@ -136,6 +147,7 @@ def build(game, vmat_path, name=None, prefer_substrate=True):
         bsdf.inputs["Base Color"].default_value = (0.5, 0.5, 0.5, 1.0)
         return mat
     tex, ints, floats, vec = vm["textures"], vm["ints"], vm["floats"], vm["vectors"]
+    _weapon_reflection(vm, bsdf)
     uv = _uv(nt).outputs["UV"]
     if "unlitgeneric" in vm["shader"] and ints.get("F_BLEND_MODE") == 2 and tex.get("g_tColor"):
         return _additive(game, mat, nt, bsdf, vmat_path, tex["g_tColor"], uv)
@@ -158,7 +170,7 @@ def build(game, vmat_path, name=None, prefer_substrate=True):
             mix.location = (-300, 350)
             mix.inputs[0].default_value = 1.0
             nt.links.new(color_out, mix.inputs[6])
-            mix.inputs[7].default_value = (tint[0], tint[1], tint[2], 1.0)
+            mix.inputs[7].default_value = _linear(tint) + (1.0,)
             color_out = mix.outputs[2]
         nt.links.new(color_out, bsdf.inputs["Base Color"])
         if translucent:
@@ -177,6 +189,14 @@ def build(game, vmat_path, name=None, prefer_substrate=True):
         nt.links.new(n.outputs["Color"], sep.inputs["Color"])
         nt.links.new(sep.outputs[0], bsdf.inputs["Roughness"])
         nt.links.new(sep.outputs[1], bsdf.inputs["Metallic"])
+    elif vm["shader"].startswith("csgo_simple.") and normal:
+        # the casings' shader: one number for the metal, the roughness in the blue channel of the normal map
+        bsdf.inputs["Metallic"].default_value = min(1.0, max(0.0, float(floats.get("g_flMetalness", 0.0))))
+        n = _image_node(nt, tx.load_image(game, normal, "raw"), (-700, 0), uv, "Roughness (blue)")
+        sep = nt.nodes.new("ShaderNodeSeparateColor")
+        sep.location = (-350, 0)
+        nt.links.new(n.outputs["Color"], sep.inputs["Color"])
+        nt.links.new(sep.outputs[2], bsdf.inputs["Roughness"])
 
     if normal and "materials/default/default_normal" not in normal:
         img = tx.load_image(game, normal, "normal")
@@ -218,6 +238,14 @@ def _character_surface(game, nt, bsdf, uv, tex, ints, floats, vec, normal, albed
         nt.links.new(n.outputs["Color"], sep.inputs["Color"])
         rough = sep.outputs[2]
         nt.links.new(rough, bsdf.inputs["Roughness"])
+    if ints.get("F_ANISOTROPIC_GLOSS") and tex.get("g_tAnisoGloss"):
+        # skin, hair and shiny cloth: their roughness has its own texture, along (R) and across (G)
+        n = _image_node(nt, tx.load_image(game, tex["g_tAnisoGloss"], "data"), (-700, -900), uv, "Gloss")
+        sep = nt.nodes.new("ShaderNodeSeparateColor")
+        sep.location = (-350, -900)
+        nt.links.new(n.outputs["Color"], sep.inputs["Color"])
+        rough = math('MULTIPLY', (-60, -900), math('ADD', (-200, -900), sep.outputs[0], sep.outputs[1]), 0.5)
+        nt.links.new(rough, bsdf.inputs["Roughness"])
     if not tex.get("g_tMetalness"):
         return
     img = tx.load_image(game, tex["g_tMetalness"], "data")
@@ -236,7 +264,7 @@ def _character_surface(game, nt, bsdf, uv, tex, ints, floats, vec, normal, albed
     nt.links.new(_mul_add(nt, cloth, -0.5, 0.5, (-100, -140)), bsdf.inputs["Specular IOR Level"])
     if rough is not None:
         nt.links.new(rough, bsdf.inputs["Sheen Roughness"])
-    tint = (vec.get("g_flSheenTintColor") or [1.0, 1.0, 1.0])[:3]
+    tint = _linear(vec.get("g_flSheenTintColor") or [1.0, 1.0, 1.0])
     scale = float(floats.get("g_flSheenScale", 1.0))
     color = [min(max(t * scale, 0.0), 4.0) for t in tint] + [1.0]
     if albedo is None:
@@ -290,7 +318,7 @@ def _additive(game, mat, nt, bsdf, vmat_path, color_path, uv):
     tinted = nt.nodes.new("ShaderNodeVectorMath")
     tinted.operation = 'MULTIPLY'
     tinted.location = (-300, 300)
-    tinted.inputs[1].default_value = tuple(tint[:3])
+    tinted.inputs[1].default_value = _linear(tint)
     clear = nt.nodes.new("ShaderNodeBsdfTransparent")
     clear.location = (0, 0)
     add = nt.nodes.new("ShaderNodeAddShader")
@@ -305,17 +333,56 @@ def _additive(game, mat, nt, bsdf, vmat_path, color_path, uv):
     return mat
 
 
+def build_flame(game, vmat_path, name="Lighter Flame"):
+    """A flame the game adds to what is behind it (csgo_vertexlitgeneric, additive)."""
+    mat, nt, bsdf = _new_material(name)
+    mat["cs2_source"] = vmat_path
+    vm = read_vmat(game, vmat_path) or {"textures": {}, "floats": {}, "vectors": {}}
+    out = next(n for n in nt.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+    nt.nodes.remove(bsdf)
+    color = vm["textures"].get("g_tColor")
+    if not color:
+        return mat
+    col = _image_node(nt, tx.load_image(game, color, "rgba"), (-700, 300), _uv(nt).outputs["UV"], "Color", 'EXTEND')
+    # the game's strength: 2 ^ brightness * opacity
+    strength = 2.0 ** float(vm["floats"].get("g_flSelfIllumBrightness", 7.0)) * float(vm["floats"].get("g_flOpacityScale", 0.025))
+    glow = nt.nodes.new("ShaderNodeMath")
+    glow.operation = 'MULTIPLY'
+    glow.name = glow.label = "Flame Strength"
+    glow.location = (-300, 100)
+    glow.inputs[1].default_value = strength
+    nt.links.new(col.outputs["Alpha"], glow.inputs[0])
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.location = (0, 200)
+    tinted = nt.nodes.new("ShaderNodeVectorMath")
+    tinted.operation = 'MULTIPLY'
+    tinted.location = (-300, 300)
+    tinted.inputs[1].default_value = _linear(vm["vectors"].get("g_vSelfIllumTint") or [1.0, 1.0, 1.0])
+    nt.links.new(col.outputs["Color"], tinted.inputs[0])
+    nt.links.new(tinted.outputs[0], em.inputs["Color"])
+    nt.links.new(glow.outputs[0], em.inputs["Strength"])
+    clear = nt.nodes.new("ShaderNodeBsdfTransparent")
+    clear.location = (0, 0)
+    add = nt.nodes.new("ShaderNodeAddShader")
+    add.location = (300, 100)
+    nt.links.new(em.outputs[0], add.inputs[0])
+    nt.links.new(clear.outputs[0], add.inputs[1])
+    nt.links.new(add.outputs[0], out.inputs["Surface"])
+    _set_blend(mat, 'BLEND')
+    return mat
+
+
 def _self_illum(nt, bsdf, color_out, floats, vec):
     tint = vec.get("g_vSelfIllumTint") or [1, 1, 1, 0]
     mask = (vec.get("TextureSelfIllumMask") or [1, 1, 1, 0])[0]
-    strength = float(floats.get("g_flSelfIllumBrightness", 1.0)) * float(floats.get("g_flSelfIllumScale", 1.0)) * mask
+    strength = 2.0 ** float(floats.get("g_flSelfIllumBrightness", 1.0)) * float(floats.get("g_flSelfIllumScale", 1.0)) * mask
     mix = nt.nodes.new("ShaderNodeMix")
     mix.data_type = 'RGBA'
     mix.blend_type = 'MULTIPLY'
     mix.location = (-50, -500)
     mix.inputs[0].default_value = 1.0
     nt.links.new(color_out, mix.inputs[6])
-    mix.inputs[7].default_value = (tint[0], tint[1], tint[2], 1.0)
+    mix.inputs[7].default_value = _linear(tint) + (1.0,)
     key = "Emission Color" if "Emission Color" in bsdf.inputs else "Emission"
     nt.links.new(mix.outputs[2], bsdf.inputs[key])
     bsdf.inputs["Emission Strength"].default_value = strength
@@ -401,6 +468,7 @@ def build_stattrak_display(game, vmat_path, kills, name="StatTrak Display"):
     mat["cs2_source"] = vmat_path
     vm = read_vmat(game, vmat_path) or {"textures": {}, "ints": {}, "floats": {}, "vectors": {}}
     tex, ints, floats, vec = vm["textures"], vm["ints"], vm["floats"], vm["vectors"]
+    _weapon_reflection(vm, bsdf)
     alpha_test = bool(ints.get("F_ALPHA_TEST"))          # knives: digits scratched into the blade
     uv = _uv(nt, (-1100, 200))
     grp = nt.nodes.new("ShaderNodeGroup")

@@ -46,7 +46,7 @@ FINISHES = (("PAPER", "Paper", 'STRIP_COLOR_09'), ("GLITTER", "Glitter", 'STRIP_
             ("GOLD", "Gold", 'STRIP_COLOR_03'))
 FINISH_ICON = {f[0]: f[2] for f in FINISHES}
 CATEGORY_ICON = {"PISTOLS": 'MOD_WIREFRAME', "SMGS": 'SHADERFX', "RIFLES": 'ORIENTATION_GIMBAL',
-                 "HEAVY": 'PIVOT_BOUNDBOX', "KNIVES": 'BRUSH_DATA'}
+                 "HEAVY": 'PIVOT_BOUNDBOX', "KNIVES": 'BRUSH_DATA', "MISC": 'MESH_CAPSULE'}
 
 _CATALOG = {"key": None, "skins": [], "charms": [], "stickers": []}
 _FILTER = {}         # side -> {"key", "items"}
@@ -158,7 +158,9 @@ def _catalog(context):
     for k, info in wl.WEAPONS.items():
         # knives are the gold Rare Special tier, with or without a finish (not the default CT / T knives)
         r = "unusual" if wl.is_knife(k) and k not in ("knife", "knife_t") else ""
-        skins.append({"key": k, "pid": 0, "name": "Vanilla", "weapon": info[0], "cat": info[3],
+        only = wl.is_utility(k)             # a grenade is just a grenade
+        skins.append({"key": k, "pid": 0, "name": info[0] if only else "Vanilla",
+                      "weapon": ("Grenade" if info[1].startswith("grenade/") else "Sticker" if k == wl.BACKING else "Equipment") if only else info[0], "cat": info[3],
                       "icon": BASE_ICON % info[2], "rarity": r, "rank": RARITY_ORDER.get(r, 0)})
     for base in icons:
         path = ICON_DIR + base + "_light_png.vtex_c"
@@ -194,6 +196,22 @@ def _catalog(context):
             skins.append({"key": "glove:" + did, "pid": pid, "name": names.get(str(pid), kit_name),
                           "weapon": gname, "cat": "GLOVES", "icon": path, "rarity": r,
                           "rank": RARITY_ORDER.get(r, 0)})
+    from . import coin_list, pets, trophy_list
+    titles = dict(pets.BREEDS)
+    for n, (did, t) in enumerate((data.get("pets") or {}).items()):
+        shelf, grows = pets.shelf_of(t["key"]), pets.grows(t["key"])
+        title = titles[shelf.split("/")[1]]
+        skins.append({"key": t["key"], "pid": 0, "name": t["label"] if grows else t["name"], "weapon": t["name"].split(" (")[0] if grows else t["label"], "cat": "MISC",
+                      "icon": pets.icon_of(t["key"]), "rarity": "", "rank": 0, "order": n, "shelf": shelf,
+                      "find": "%s chicken hen pullet animal bird pet %s" % (title, "young" if grows else "baby chick egg")})
+    for n, (did, t) in enumerate(trophy_list.ordered(data.get("trophies") or {})):
+        skins.append({"key": trophy_list.key_of(did), "pid": 0, "name": t["label"], "weapon": t["place"], "cat": "MISC",
+                      "icon": trophy_list.icon_of(t), "rarity": "", "rank": 0, "order": 500 + n, "shelf": wl.TROPHIES, "part": trophy_list.part_of(t),
+                      "find": "trophy major %s %s" % (t["about"], " ".join(t["lines"]))})
+    for did, t in (data.get("coins") or {}).items():
+        skins.append({"key": coin_list.key_of(did), "pid": 0, "name": t["label"], "weapon": t["top"], "cat": "MISC",
+                      "icon": t["icon"], "rarity": "", "rank": 0, "order": 1000 + t["order"], "shelf": t["shelf"],
+                      "part": coin_list.part_of(t), "find": "%s %s %s coin" % (t["name"], t["group_name"], dict(coin_list.SHELVES)[t["shelf"]])})
     # knife finishes exist twice: the old CS:GO paint kit (e.g. 44 aq_oiled, no CS2 material) and the knife's own
     # kit (1482 aq_oiled_knife), both with an icon. Keep one card per weapon and finish: the one with a material.
     best = {}
@@ -205,16 +223,19 @@ def _catalog(context):
             best[k] = (score, s)
     skins = [v[1] for v in best.values()]
     for s in skins:
-        s["hay"] = sx.hay("%s %s %s" % (s["weapon"], s["name"], sx.ALIASES.get(s["key"], "")))
+        s["hay"] = sx.hay("%s %s %s" % (s["weapon"], s["name"], s.get("find") or sx.ALIASES.get(s["key"], "")))
     # stickers are also found by their collection's name
     labels = dict(data.get("collections") or [])
     rank = data.get("sticker_rank") or {}
     stickers = [{"sid": s[0], "name": s[1], "icon": STICKER_ICON % s[2], "type": s[4], "group": s[3],
                  "rank": rank.get(str(s[0]), 0), "hay": sx.hay("%s %s %s" % (s[1], s[2], labels.get(s[3], "")))}
                 for s in data.get("stickers") or []]
-    charms = []
-    for kid, kc in (data.get("keychains") or {}).items():
+    charms, seen = [], set()
+    for kid, kc in sorted((data.get("keychains") or {}).items(), key=lambda kv: int(kv[0])):
         model = kc[1]
+        if (model, kc[2], kc[3]) in seen:
+            continue                    # every highlight of an event is the same charm: list it once
+        seen.add((model, kc[2], kc[3]))
         group = "Sticker Slab" if "sticker_display_case" in model else (
             "Souvenir" if "highlight" in (kc[0] or "").lower() or "2025" in model or "2026" in model else
             "Weapon Charms" if "/weapon_1/" in model else "Dr. Boom" if "/drboom/" in model else
@@ -234,6 +255,9 @@ def _catalog(context):
 
 
 _PW = {"key": None, "icons": set()}
+
+
+_OWN_FILES = {}       # finish -> does it have files of its own in the Perfect World layer
 
 
 def pw_icons(context):
@@ -257,7 +281,47 @@ def weapon_has_pw(context, weapon):
         wl.WEAPONS[key][2] if key in wl.WEAPONS else None)
     if not cls_name or not kit:
         return False
-    return (ICON_DIR + "%s_%s_light_png.vtex_c" % (cls_name, kit[0])).lower() in pw_icons(context)
+    return (ICON_DIR + "%s_%s_light_png.vtex_c" % (cls_name, kit[0])).lower() in pw_icons(context) or finish_has_pw(context, weapon, pid)
+
+
+def finish_has_pw(context, weapon, pid):
+    """A few finishes only have other files there, their picture was never made anew. Many shared textures are only
+    packed again, so a finish counts by its own material and textures."""
+    from . import composite, gloves
+    root = br.cs2_root(context)
+    if cd.lv_path_for(root) is None:
+        return False
+    game = cd.Game.open(root, perfect_world=True)
+    path = weapon.get("cs2_skin_compmat") or ("glove " + pid if weapon.get("cs2_glove") else "")
+    key = (path, id(game))
+    if key not in _OWN_FILES:
+        finish = gloves.glove_finish(game, br.load_index(context), pid) if path.startswith("glove ") else None
+        todo, seen, own = [p for p in ((finish.get("vmat"), finish.get("compmat")) if isinstance(finish, dict) else (finish,) if finish else (path,)) if p], set(), False
+        while todo and not own:
+            p = todo.pop()
+            if p in seen or not p.endswith((".vmat", ".vtex", ".vcompmat")):
+                continue
+            seen.add(p)
+            if p.endswith(".vtex"):
+                own = ("/assets/paintkits/" in p or "/glove_bloodhound/" in p) and game.layer_of(p + "_c") == "pw"
+                continue
+            own = p.endswith(".vmat") and game.layer_of(p + "_c") == "pw"
+            raw = game.read(p + "_c") if p.endswith(".vmat") else None
+            todo += list(cd.read_material(raw)["textures"].values()) if raw else _named_files(composite.read_kv3(game, p))
+        if len(_OWN_FILES) > 500:
+            _OWN_FILES.clear()
+        _OWN_FILES[key] = own
+    return _OWN_FILES[key]
+
+
+def _named_files(data):
+    """Every file path in the values of a resource."""
+    if isinstance(data, dict):
+        return [p for v in data.values() for p in _named_files(v)]
+    if isinstance(data, (list, tuple)):
+        return [p for v in data for p in _named_files(v)]
+    p = data.replace("resource_name:", "").strip('"').replace("\\", "/").lower() if isinstance(data, str) else ""
+    return [p] if p.endswith((".vmat", ".vtex", ".vcompmat")) else []
 
 
 def items(context, side=None):
@@ -285,7 +349,10 @@ def items(context, side=None):
         out = combo.entries(context, words, set(ui.rarity), ui.sort)
     elif side == "SKINS":
         for s in cat["skins"]:
-            if ui.weapon and s["key"] != ui.weapon:
+            if ui.weapon.startswith(wl.SET):
+                if s["cat"] != "MISC" or wl.SET + wl.set_of(s.get("shelf") or wl.shelf(s["key"])) != ui.weapon:
+                    continue
+            elif ui.weapon and ui.weapon not in (s.get("shelf") or wl.shelf(s["key"]), s.get("part")):
                 continue
             if not ui.weapon and ui.category != 'ALL' and s["cat"] != ui.category:
                 continue
@@ -294,12 +361,13 @@ def items(context, side=None):
             if not sx.matches(s["hay"], words):
                 continue
             out.append(s)
+        # trophies and coins stay together after everything else, in an order of their own
         if ui.sort == 'RARITY':
-            out.sort(key=lambda s: (-s["rank"], s["weapon"], s["name"]))
+            out.sort(key=lambda s: (-s["rank"], s.get("order", -1), s["weapon"], s["name"]))
         elif ui.sort == 'NAME':
-            out.sort(key=lambda s: (s["name"] != "Vanilla", s["name"].lower(), s["weapon"]))
+            out.sort(key=lambda s: ("order" in s, s["name"] != "Vanilla", s["name"].lower(), s["weapon"]))
         else:
-            out.sort(key=lambda s: (s["weapon"], s["name"] != "Vanilla", s["name"].lower()))
+            out.sort(key=lambda s: (s.get("order", -1), s["weapon"], s["name"] != "Vanilla", s["name"].lower()))
     elif ui.section == 'STICKERS':
         for s in cat["stickers"]:
             if ui.group and s["group"] != ui.group:
@@ -488,7 +556,7 @@ class CS2STUDIO_BrowserItemsUI(PropertyGroup):
         ('AGENTS', "Agents", "Agents: their arms, sleeves and skin hold the weapon in first person", 'USER', 2)])
     agent: StringProperty(default="", description="The agent (item id) for viewmodels")
     viewmodel_glove: PointerProperty(
-        name="Gloves", type=bpy.types.Object, poll=lambda _self, o: bool(o.get("cs2_glove")),
+        name="Gloves", type=bpy.types.Object, poll=lambda _self, o: bool(o.get("cs2_glove")) and not o.get("cs2_agent_part"),
         description="Gloves (imported here) the viewmodel arms wear; empty: the agent's own gloves")
     viewmodel_camera: BoolProperty(name="Camera", default=True,
                                    description="Add a camera placed like the game's first-person view")
@@ -772,6 +840,54 @@ class CS2STUDIO_OT_open_studio(Operator):
         return {'FINISHED'}
 
 
+def program_path(context):
+    """The program's executable, or "" when it isn't known (the preference, filled in when the program connects)."""
+    from . import bridge
+    p = br.prefs(context)
+    path = bpy.path.abspath(p.program_path) if p is not None and p.program_path else ""
+    return path if bridge.program_file(path) else ""
+
+
+class CS2STUDIO_OT_open_program(Operator):
+    bl_idname = "cs2studio.open_program"
+    bl_label = "Open CS2 Studio"
+    bl_description = ("Start the CS2 Weapon Studio program (or bring it to the front). Without the program: the CS2 "
+                      "Studio layout in Blender")
+
+    def execute(self, context):
+        import subprocess
+        import sys
+        from . import bridge
+        if bridge.program_open():
+            bridge.bring_to_front()
+            self.report({'INFO'}, "CS2 Weapon Studio is open: it comes to the front")
+            return {'FINISHED'}
+        if bridge.boxed():
+            self.report({'WARNING'}, "Blender from Flatpak can't start other programs: open CS2 Weapon Studio yourself, it "
+                                     "connects by itself. Opened the Blender layout instead")
+            return bpy.ops.cs2studio.open_studio()
+        path = program_path(context)
+        if not path:
+            self.report({'WARNING'}, "The CS2 Weapon Studio program wasn't found: set its location in the add-on "
+                                     "preferences (it is filled in when the program connects). Opened the Blender "
+                                     "layout instead")
+            return bpy.ops.cs2studio.open_studio()
+        p = br.prefs(context)
+        if p is not None and not p.program_link:
+            p.program_link = True          # the program sends its items over the link
+        try:
+            if sys.platform == "win32":
+                flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                subprocess.Popen([path], cwd=os.path.dirname(path), close_fds=True, creationflags=flags)
+            else:
+                subprocess.Popen([path], cwd=os.path.dirname(path), close_fds=True, start_new_session=True)
+        except OSError as e:
+            self.report({'ERROR'}, "Could not start the program: %s" % e)
+            return {'CANCELLED'}
+        self.report({'INFO'}, "Starting CS2 Weapon Studio")
+        return {'FINISHED'}
+
+
 class CS2STUDIO_OT_browser_set(Operator):
     bl_idname = "cs2studio.browser_set"
     bl_label = "Show"
@@ -948,6 +1064,8 @@ class CS2STUDIO_OT_browser_skin(Operator):
             return "Import these gloves and put them on the selected viewmodel"
         if props.weapon.startswith("glove:"):
             return "Import these gloves with their armature (wear from New Imports)"
+        if props.weapon.startswith(("trophy:", "coin:", "pet:")):
+            return "Import this at the 3D cursor"
         return "Import the %s with this finish (wear, pattern, StatTrak and name tag from the options above)" % (
             wl.display(props.weapon) if props.weapon in wl.WEAPONS else "weapon")
 
@@ -957,7 +1075,10 @@ class CS2STUDIO_OT_browser_skin(Operator):
         data = br.load_index(context)
         weapon, warn = selected_weapon(context), False
         rig = viewmodel.rig_of(context.active_object) if self.wear_in_viewmodel else None
-        did = int(self.weapon[6:]) if self.weapon.startswith("glove:") else _defindex(data, self.weapon)
+        if self.weapon.startswith("pet:"):
+            did = next((int(k) for k, p in (data.get("pets") or {}).items() if p["key"] == self.weapon), None)
+        else:
+            did = int(self.weapon.split(":")[1]) if ":" in self.weapon else _defindex(data, self.weapon)
         if did is None:
             self.report({'WARNING'}, "This weapon is not in the CS2 item list")
             return {'CANCELLED'}
@@ -966,13 +1087,15 @@ class CS2STUDIO_OT_browser_skin(Operator):
                 "killeaterscoretype": 0 if ui.stattrak else None, "killeatervalue": ui.kills if ui.stattrak else None,
                 "customname": ui.nametag_text if ui.nametag else "", "stattrak": ui.stattrak,
                 "kills": ui.kills if ui.stattrak else 0}
+        if self.weapon == wl.BACKING:
+            item["stickers"] = [{"slot": 0, "sticker_id": wl.BACKING_STICKER, "wear": 0.0, "offset_x": 0.0, "offset_y": 0.0, "rotation": 0.0}]
         try:
             with context.temp_override(**_view3d_override(context)):
                 if ui.replace and replace.fits(weapon, self.weapon):
                     msg = replace.replace(bpy.context, weapon, self.paint, ui.wear, ui.seed, ui.model)
                 else:
-                    vm = ui.viewmodel and not self.weapon.startswith("glove:")
-                    obj, msg, warn = inspect_import.import_item(bpy.context, item, stickers=False,
+                    vm = ui.viewmodel and ":" not in self.weapon
+                    obj, msg, warn = inspect_import.import_item(bpy.context, item, stickers=bool(item["stickers"]),
                                                                 armature=ui.armature or vm, charms=False,
                                                                 model=ui.model, glove_res=int(ui.glove_res))
                     if vm and obj is not None and obj.get("cs2_weapon"):
@@ -1354,11 +1477,16 @@ def _top_bar(layout, context, side):
     row = layout.row(align=False)
     if side == "SKINS":
         combo = context.window_manager.cs2studio_combo
-        row.label(text="Viewmodel" if combo.active else "Skins", icon='USER' if combo.active else 'ASSET_MANAGER')
-        row.prop(combo, "active", toggle=True, icon='OUTLINER_OB_ARMATURE')
+        from . import viewmodel
+        building = viewmodel.BUILD_HERE and combo.active
+        row.label(text="Viewmodel" if building else "Skins", icon='USER' if building else 'ASSET_MANAGER')
+        if viewmodel.BUILD_HERE:
+            row.prop(combo, "active", toggle=True, icon='OUTLINER_OB_ARMATURE')
     else:
         sub = row.row(align=True)
-        sub.prop(ui, "section", expand=True)
+        from . import viewmodel
+        for part in ('STICKERS', 'CHARMS') + (('AGENTS',) if viewmodel.BUILD_HERE else ()):
+            sub.prop_enum(ui, "section", part)
         row.prop(context.window_manager, "cs2studio_perfect_world", text="", toggle=True, icon='WORLD')
     sub = row.row(align=True)
     sub.prop(ui, "search", text="", icon='VIEWZOOM')
@@ -1493,12 +1621,14 @@ class CS2STUDIO_PT_skins_bar(_BrowserPanel, Panel):
         row.prop(ui, "glove_res" if glove else "model", expand=True)
         row.separator()
         row.prop(context.window_manager, "cs2studio_perfect_world", toggle=True, icon='WORLD')
-        if not glove:
+        from . import viewmodel
+        if not glove and viewmodel.BUILD_HERE:
             row.prop(ui, "viewmodel", toggle=True, icon='USER')
         _wear_row(box, ui, "wear", ui.wear, CS2STUDIO_OT_browser_wear.bl_idname, ui, "seed", lock=ui,
                   lock_prop="float_unlocked")
-        from . import weather
+        from . import look, weather
         weather.draw_import(box, ui)
+        look.draw(layout, context)
         _filter_row(layout, ui, "rarity", [(r[0], r[1], rarity_icon(context, r[0])) for r in RARITIES], "SKINS")
         entries = _entries(layout, context, "SKINS")
         if entries is not None:
@@ -1554,12 +1684,16 @@ class CS2STUDIO_PT_skins_bar(_BrowserPanel, Panel):
             row.label(text="Baking..." if gloves.baking(weapon) else "Resolution")
             row.prop(weapon, "cs2studio_glove_res", expand=True)
         else:
-            weapon_ui.module_fields(row, weapon, ui)
+            weapon_ui.module_fields(row, weapon if weapon is None or weapon.get("cs2_weapon") else None, ui)
         from . import weather
         if not has_skin:
             row = box.row(align=True)
-            row.enabled = False
-            row.label(text="no weapon selected" if weapon is None else "no skin")
+            from . import utility
+            if weapon is not None and weapon.get("cs2_weapon") in ("c4", "molotov"):
+                utility.draw(row, weapon)
+            else:
+                row.enabled = False
+                row.label(text="no weapon selected" if weapon is None else "no skin")
         else:
             # classic glove finishes have no pattern; the newer ones place their layers by it. Wear and pattern bake
             # the finish again after the value stops changing
@@ -1590,10 +1724,34 @@ class CS2STUDIO_PT_skins_rail(_BrowserPanel, Panel):
             _rail_button(col, name, ui.category == ident and not ui.weapon, "category", ident, "SKINS",
                          CATEGORY_ICON.get(ident, 'DOT'))
             if ui.category == ident:
-                for k in wl.in_category(ident):
+                data = br.load_index(context)
+                from . import coin_list, pets, trophy_list
+                trophies, coins, birds = data.get("trophies") or {}, data.get("coins") or {}, data.get("pets") or {}
+                kept = [("%s/%s" % (pets.SHELF, k), title) for k, title in pets.BREEDS] * bool(birds) + [(wl.TROPHIES, "Tournament Trophies")] * bool(trophies) \
+                    + list(coin_list.SHELVES) * bool(coins)
+
+                def button(title, value, depth):
                     row = col.row(align=True)
-                    row.separator(factor=2.0)
-                    _rail_button(row, wl.display(k), ui.weapon == k, "weapon", k, "SKINS")
+                    row.separator(factor=2.0 * depth)
+                    _rail_button(row, title, ui.weapon == value, "weapon", value, "SKINS")
+
+                def entry(k, title, depth):
+                    button(title, k, depth)
+                    if ui.weapon.split("/")[0] == k and any(k == e for e, _t in kept):
+                        for part, event in trophy_list.events(trophies) if k == wl.TROPHIES else coin_list.groups(coins, k):
+                            button(event, part, depth + 1)
+                entries = wl.shelves(ident, kept)
+                # Misc has too many things for one list: they stand in groups that open
+                for key, title in wl.SETS if ident == 'MISC' else ():
+                    inside = [e for e in entries if wl.set_of(e[0]) == key]
+                    if not inside:
+                        continue
+                    button(title, wl.SET + key, 1)
+                    if ui.weapon == wl.SET + key or any(ui.weapon == k or ui.weapon.startswith(k + "/") for k, _t in inside):
+                        for k, name_ in inside:
+                            entry(k, name_, 2)
+                for k, title in entries if ident != 'MISC' else ():
+                    entry(k, title, 1)
         _rail_button(col, "Gloves", ui.category == 'GLOVES' and not ui.weapon, "category", "GLOVES", "SKINS",
                      'VIEW_PAN')
         if ui.category == 'GLOVES':
@@ -1611,7 +1769,9 @@ class CS2STUDIO_PT_skins_rail(_BrowserPanel, Panel):
         row.prop(st, "link_stickers", toggle=True)
         row.prop(st, "link_charms", toggle=True)
         row.prop(st, "link_armature", text="", toggle=True, icon='OUTLINER_OB_ARMATURE')
-        row.prop(st, "link_viewmodel", text="", toggle=True, icon='USER')
+        from . import viewmodel
+        if viewmodel.BUILD_HERE:
+            row.prop(st, "link_viewmodel", text="", toggle=True, icon='USER')
         box.prop(st, "link_model", text="")
         box.prop(st, "link_perfect_world", toggle=True, icon='WORLD')
         col = box.column(align=True)
@@ -1634,7 +1794,9 @@ class CS2STUDIO_PT_skins_grid(_BrowserPanel, Panel):
             return
         pages = max(1, (len(entries) + ui.per_page - 1) // ui.per_page)
         page = min(ui.page, pages - 1)
-        show_weapon = not ui.weapon
+        from . import coin_list
+        # (a trophy's place, a medal's level, a coin's metal)
+        show_weapon = not ui.weapon or ui.weapon.startswith(wl.SET) or ui.weapon.split("/")[0] in ("chickens", wl.TROPHIES, *(k for k, _t in coin_list.SHELVES))
 
         pw = pw_icons(context)
         from . import combo
@@ -1673,6 +1835,10 @@ class CS2STUDIO_PT_items_bar(_BrowserPanel, Panel):
         st = context.window_manager.cs2studio_browser
         _top_bar(layout, context, "ITEMS")
         from . import combo
+        from . import agent
+        rig = agent.selected(context, viewmodels=True)
+        if rig is not None and ui.section != 'AGENTS' and agent.draw_in_studio(layout, context, rig):
+            return
         if ui.section == 'AGENTS':
             _viewmodel_box(layout, context)
         elif combo.on(context):
@@ -1680,6 +1846,8 @@ class CS2STUDIO_PT_items_bar(_BrowserPanel, Panel):
         else:
             _slot_row(layout, context)
         if ui.section == 'STICKERS':
+            from . import repair
+            repair.draw(layout, always=not combo.on(context))
             _filter_row(layout, ui, "finish", FINISHES, "ITEMS")
         elif ui.section == 'CHARMS':
             layout.row(align=True).prop(ui, "charm_pattern")
@@ -1753,8 +1921,14 @@ def _tile(layout, iid, label, slot, active):
 def _slot_row(layout, context):
     """The selected weapon's sticker slots (as many as the game gives it, plus stickers an inspect link stacked)
     and its charm. A sticker or charm clicked below goes into the active tile; under the tiles: the active
-    sticker's scrape or the charm's pattern."""
+    sticker's scrape or the charm's pattern. A trophy has its text there."""
     weapon = selected_weapon(context)
+    if weapon is not None and weapon.get("cs2_trophy_text") is not None:
+        from . import trophy
+        box = layout.box()
+        box.label(text="Text on %s" % weapon.name, icon='FONT_DATA')
+        trophy.draw(box, weapon)
+        return
     if weapon is None or weapon.get("cs2_weapon") not in wl.WEAPONS:
         return
     ui = context.window_manager.cs2studio_ui_items
@@ -1782,13 +1956,17 @@ def _slot_row(layout, context):
     row = box.row(align=True)
     if ui.active == "CHARM":
         if charm is not None:
-            from . import weapon_ui
+            from . import charms, weapon_ui
             owner, name = weapon_ui.charm_field(weapon, charm)
             row.prop(owner, name, text="Charm Pattern")
             row.prop(charm.cs2studio_charm, "physics", toggle=True)
             if charm.get("cs2_liquid_center") and charm.cs2studio_charm.physics:
                 row.prop(charm.cs2studio_charm, "slosh", slider=True)
             row.operator(CS2STUDIO_OT_placement_remove.bl_idname, text="", icon='TRASH')
+            if charms.takes_answer(charm):
+                row = box.row(align=True)
+                row.prop(charm.cs2studio_charm, "answer", expand=True)
+                row.prop(charm.cs2studio_charm, "answer_shown", slider=True)
     else:
         node = stickers.get(int(ui.active)) if ui.active.isdigit() else None
         if node is not None:
@@ -1804,6 +1982,10 @@ def _viewmodel_box(layout, context):
     rig = viewmodel.rig_of(context.active_object) or (viewmodel.rig_of(weapon) if weapon is not None else None)
     agents = br.load_index(context).get("agents") or {}
     picked = agents.get(ui.agent)
+    if rig is not None and rig.get("cs2_whole"):
+        from . import agent
+        agent.draw(layout, context, rig)
+        return
     box = layout.box()
     row = box.row(align=True)
     if rig is not None:
@@ -1867,6 +2049,7 @@ classes = (
     CS2STUDIO_BrowserUI,
     CS2STUDIO_BrowserItemsUI,
     CS2STUDIO_OT_open_studio,
+    CS2STUDIO_OT_open_program,
     CS2STUDIO_OT_browser_set,
     CS2STUDIO_OT_browser_page,
     CS2STUDIO_OT_browser_wear,

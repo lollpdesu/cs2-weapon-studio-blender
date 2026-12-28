@@ -949,7 +949,7 @@ def build_skin_group(name, color_params, metal_params, load_image, colors, metal
 
 
 SURFACE_GROUP = "CS2 Weapon Surface"
-SURFACE_VERSION = 3
+SURFACE_VERSION = 5
 
 
 def _cross(F, a, b):
@@ -1041,10 +1041,13 @@ def surface_group():
     tan = F.new('ShaderNodeTangent', direction_type='UV_MAP')
     tan.uv_map = "TEXCOORD_0"
     T = F.normalize(F.wrap(tan.outputs["Tangent"], 'v'))
-    B = _cross(F, N, T)
-    Nfl = F.normalize(F.add(F.add(F.mul(T, n4x), F.mul(B, F.mul(n4y, -1.0))), F.mul(N, n4z + 1.0)))
+    B = _cross(F, Ng, T)
+    # a flake's normal lies on the smooth surface and is added to the bumped one
+    Nfl = F.normalize(F.add(F.add(F.add(F.mul(T, n4x), F.mul(B, F.mul(n4y, -1.0))), F.mul(Ng, n4z)), N))
     spread, balance = I("Glitter Rainbow Spread"), I("Glitter Rainbow Balance")
-    r = F.sin(F.mul(_reflect(F, V, Nfl), F.mix(12.0, 5.6, spread)))
+    # the colours go by the axes of the game's world: a weapon's x and y are -y and x here
+    rx, ry, rz = F.sep(_reflect(F, V, Nfl))
+    r = F.sin(F.mul(F.vec3(ry * -1.0, rx, rz), F.mix(12.0, 5.6, spread)))
     th = F.mix(0.99, 0.8, spread)
     inv = 1.0 / (1.0 - th)
     a = F.mul(F.max(F.sub(r, th), 0.0), inv)
@@ -1080,6 +1083,8 @@ def surface_group():
     F.feed(bsdf.inputs["Base Color"], c)
     F.feed(bsdf.inputs["Roughness"], F.sat(rough))
     F.feed(bsdf.inputs["Metallic"], F.sat(metal))
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.25          # weapons reflect 2 % where they aren't metal
     g.links.new(gin.outputs["Normal"], bsdf.inputs["Normal"])
     em_key = "Emission Color" if "Emission Color" in bsdf.inputs else "Emission"
     F.feed(bsdf.inputs[em_key], sparkle)

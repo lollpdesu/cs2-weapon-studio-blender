@@ -8,7 +8,7 @@ import numpy as np
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from bpy.types import Operator, PropertyGroup, UIList
 
-from . import viewmodel as vm
+from . import firing, viewmodel as vm
 
 # The game's viewmodel graphs blend linearly; their transitions take 0 to 0.3 s (most cut straight over).
 DEFAULT_BLEND = 0.1
@@ -236,6 +236,7 @@ def build(rig, scene=None):
         scene.frame_end = int(frames[-1])
     _assign(ad, tweak)
     ad.action_blend_type = 'COMBINE'
+    firing.changed(rig, scene)
     scene.frame_set(min(max(scene.frame_current, scene.frame_start), scene.frame_end))
 
 
@@ -349,7 +350,7 @@ def _pick_set(self, value):
 class CS2STUDIO_SeqEntry(PropertyGroup):
     clip: StringProperty(name="Clip", default="")
     pick: EnumProperty(name="Clip", items=_pick_items, get=_pick_get, set=_pick_set,
-                       description="The first-person clip this entry plays")
+                       description="The clip this entry plays")
     repeat: IntProperty(name="Repeat", default=1, min=1, max=50, update=_changed,
                         description="How many times the clip plays in a row")
     speed: FloatProperty(name="Speed", default=1.0, min=0.1, max=4.0, step=10, precision=2, update=_changed,
@@ -559,8 +560,9 @@ def draw_entry(col, e, blends):
     row.prop(e, "cut_end")
 
 
-def draw_clip(layout, rig):
-    """The rig's Clip row with the Sequence toggle, and the sequence under it when it is on."""
+def draw_clip(layout, rig, more=None):
+    """The rig's Clip row with the Sequence toggle, and the sequence under it when it is on. more: draws what comes
+    between them and the sounds."""
     split = layout.split(factor=0.22, align=True)
     split.label(text="Clip")
     row = split.row(align=True)
@@ -569,6 +571,9 @@ def draw_clip(layout, rig):
     row.prop(rig, "cs2studio_seq_on", toggle=True, icon='NLA')
     if rig.cs2studio_seq_on:
         draw(layout, rig)
+    if more is not None:
+        more(layout)
+    firing.draw(layout, rig)
 
 
 def draw(layout, rig):

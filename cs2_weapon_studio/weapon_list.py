@@ -11,6 +11,7 @@ CATEGORIES = [  # (identifier, name, description) for the Category menu
     ("RIFLES", "Rifles", ""),
     ("HEAVY", "Heavy", ""),
     ("KNIVES", "Knives", ""),
+    ("MISC", "Misc", ""),
 ]
 
 WEAPONS = {
@@ -76,7 +77,24 @@ WEAPONS = {
     'knife_canis': ('Survival Knife', 'knife/knife_canis', 'weapon_knife_canis', 'KNIVES'),
     'knife_widowmaker': ('Talon Knife', 'knife/knife_talon', 'weapon_knife_widowmaker', 'KNIVES'),
     'knife_ursus': ('Ursus Knife', 'knife/knife_ursus', 'weapon_knife_ursus', 'KNIVES'),
+    # grenades, the bomb and the healthshot (one model each, no finishes)
+    'hegrenade': ('High Explosive Grenade', 'grenade/hegrenade', 'weapon_hegrenade', 'MISC'),
+    'flashbang': ('Flashbang', 'grenade/flashbang', 'weapon_flashbang', 'MISC'),
+    'smokegrenade': ('Smoke Grenade (CT)', 'grenade/smokegrenade', 'weapon_smokegrenade', 'MISC'),
+    'smokegrenade_t': ('Smoke Grenade (T)', 'grenade/smokegrenade', 'weapon_smokegrenade_t', 'MISC'),        # see LOOKS
+    'decoy': ('Decoy Grenade', 'grenade/decoy', 'weapon_decoy', 'MISC'),
+    'molotov': ('Molotov', 'grenade/molotov', 'weapon_molotov', 'MISC'),
+    'incgrenade': ('Incendiary Grenade', 'grenade/incendiary', 'weapon_incgrenade', 'MISC'),
+    'c4': ('C4 Explosive', 'c4', 'weapon_c4', 'MISC'),
+    'healthshot': ('Medi-Shot', 'healthshot', 'weapon_healthshot', 'MISC'),
+    'defuser': ('Defuse Kit', 'defuser', 'item_defuser', 'MISC'),
+    'multimeter': ('Multimeter', 'multimeter', 'item_multimeter', 'MISC'),       # see SECOND_LOOK
+    'sticker_backing': ('Sticker Backing', 'sticker_backing', 'item_sticker_backing', 'MISC'),      # see BACKING
 }
+
+# The card the game shows a loose sticker on: a plain model with the material of a gun, one sticker covers all of it. Its
+# number is that of every loose sticker. Imported by its card in the browser it comes with the sticker of its picture.
+BACKING, BACKING_ITEM, BACKING_STICKER = 'sticker_backing', "1209", 76          # Titan (Holo) | Katowice 2014
 
 
 # Reload parts that lie next to the gun in the model's rest pose, by the bones they hang on: the import leaves them out.
@@ -84,7 +102,30 @@ LOOSE_PARTS = {
     'revolver': ("loader_handle", "loader_holder"),             # the speedloader
     'nova': ("shell",),                                         # inside the stock
     'xm1014': ("shell1", "shell2", "shell3", "shell4"),
+    'molotov': ("lighter", "lighter_flame", "lighter_hinge", "lighter_lever"),      # the other hand's (see utility.py)
+    'multimeter': tuple("cable_%s%03d" % (k, i) for k in "ab" for i in range(10)) + ("cable_floor",),      # its wires are curves (see defusing.py)
 }
+
+
+# The smoke is one item with a look for each side: the material group of its model, by its place in the game's list. The
+# T side's gets an item number of its own (the desktop program knows it as well).
+LOOKS = {'smokegrenade': "smoke_ct", 'smokegrenade_t': "smoke_t"}
+# The multimeter is no item in the game, it belongs to the bomb while somebody defuses it: its number comes after the kit's.
+SECOND_LOOK = {"weapon_smokegrenade": ("weapon_smokegrenade_t", 100000), "item_defuser": ("item_multimeter", 100000)}
+
+
+def add_looks(weapons):
+    """The item list's {item number: class} with the second looks and the backing of loose stickers in it."""
+    if weapons:
+        weapons.setdefault(BACKING_ITEM, WEAPONS[BACKING][2])
+    for did, cls in list((weapons or {}).items()):
+        if cls in SECOND_LOOK and did.isdigit() and int(did) < 100000:
+            weapons[str(int(did) + SECOND_LOOK[cls][1])] = SECOND_LOOK[cls][0]
+
+
+def loose_parts(key, armature=False):
+    """The bones whose parts the import leaves out. The molotov's lighter comes along with an armature."""
+    return () if armature and key == 'molotov' else LOOSE_PARTS.get(key, ())
 
 
 def display(key):
@@ -103,9 +144,47 @@ def is_knife(key):
     return WEAPONS[key][3] == 'KNIVES'
 
 
+def is_utility(key):
+    """Grenades, the bomb and the healthshot: there is only the one look of them."""
+    return WEAPONS[key][3] == 'MISC'
+
+
 def one_model(key):
-    """Knives and the Zeus have a single model, the other weapons a CS2 and a legacy one."""
-    return is_knife(key) or key == 'taser'
+    """Knives, the Zeus, grenades and equipment have a single model, the other weapons a CS2 and a legacy one."""
+    return is_knife(key) or is_utility(key) or key == 'taser'
+
+
+GRENADES = 'grenades'
+TROPHIES = 'trophies'
+
+
+def shelf(key):
+    """The entry of the sidebar an item is found under: the grenades share one, and the multimeter is with the defuse kit."""
+    if key in WEAPONS and WEAPONS[key][1].startswith('grenade/'):
+        return GRENADES
+    return 'defuser' if key == 'multimeter' else key
+
+
+# What Misc opens first: its entries in four groups (the desktop program has the same).
+SETS = (("equipment", "Equipment"), ("chickens", "Chickens"), ("tournaments", "Tournaments"), ("medals", "Medals and Coins"))
+SET = "set:"                # before the name of a group, where an entry's name would stand
+
+
+def set_of(entry):
+    """The group of an entry of Misc."""
+    from . import coin_list
+    if entry.startswith("chickens/"):
+        return "chickens"
+    if entry in (TROPHIES, "majorcoins"):
+        return "tournaments"
+    return "medals" if entry in dict(coin_list.SHELVES) else "equipment"
+
+
+def shelves(cat, kept=()):
+    """[(entry, its name)] of a category in the sidebar, sorted by name. kept: the chickens, trophies, coins and medals."""
+    keys = {shelf(k) for k in in_category(cat)}
+    out = [(k, "Grenades" if k == GRENADES else WEAPONS[k][0]) for k in keys]
+    return sorted(out, key=lambda e: e[1].lower()) + (list(kept) if cat == 'MISC' else [])
 
 
 def in_category(cat):

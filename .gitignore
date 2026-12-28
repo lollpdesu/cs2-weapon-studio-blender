@@ -6,3 +6,8 @@ charm_check.blend
 .DS_Store
 Thumbs.db
 .superdesign/
+bin/
+obj/
+*.user
+.vs/
+app/publish/

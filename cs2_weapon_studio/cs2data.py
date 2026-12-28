@@ -145,6 +145,16 @@ class Game:
     def __init__(self, vpk_file):
         self.vpk_file = vpk_file
         self.vpk = VPKFile(vpk_file)
+        self._engine = None
+
+    def _core(self, path):
+        """The engine's own archive, for the pictures of effects that are only there."""
+        if not path.startswith("materials/particle/") or self.vpk.check(path):
+            return None
+        if self._engine is None:
+            f = os.path.join(os.path.dirname(os.path.dirname(self.vpk_file)), "core", VPK_NAME)
+            self._engine = VPKFile(f) if os.path.isfile(f) else False
+        return self._engine or None
 
     @classmethod
     def open(cls, cs2_root, perfect_world=None):
@@ -188,10 +198,12 @@ class Game:
         return False
 
     def exists(self, path):
-        return bool(self.vpk.check(path.replace("\\", "/").lower()))
+        p = path.replace("\\", "/").lower()
+        return bool((self._core(p) or self.vpk).check(p))
 
     def read(self, path):
-        data = self.vpk.find_file(path.replace("\\", "/").lower())
+        p = path.replace("\\", "/").lower()
+        data = (self._core(p) or self.vpk).find_file(p)
         return bytes(data) if data else None
 
 
@@ -230,7 +242,7 @@ class LayeredGame:
 # The archive's own glob() also reads every file it lists. The names alone are in the directory file.
 
 ICON_FOLDER = "panorama/images/econ/default_generated"
-LISTED = ("weapons/", "materials/models/weapons/", "animation/graphs/viewmodel", "panorama/images/econ/characters")  # (and the icons)
+LISTED = ("weapons/", "materials/models/weapons/", "animation/graphs/viewmodel", "animation/anims/chicken", "animation/anims/egg", "panorama/images/econ/characters")  # (and the icons)
 _NAMES = {}          # directory file -> (stamp, {extension: {folder: [names]}})
 
 
@@ -517,7 +529,7 @@ def read_texture(data, max_size=0):
 
 # ====================================================================== sticker index
 
-INDEX_VERSION = 11
+INDEX_VERSION = 16
 
 STICKER_TYPES = [  # (key, label) in display order
     ("PAPER", "Paper"), ("GLITTER", "Glitter"), ("HOLO", "Holo"), ("FOIL", "Foil"), ("GOLD", "Gold"),
@@ -664,6 +676,12 @@ def parse_kv3_text(text):
 
 def weapon_model_path(game, folder):
     """weapons/models/<folder>/weapon_*.vmdl_c (the weapon itself, not its magazine)."""
+    if folder == "defuser":
+        return "weapons/models/defuser/defuser.vmdl_c"
+    if folder == "multimeter":
+        return "weapons/models/c4/defuse_multimeter.vmdl_c"
+    if folder == "sticker_backing":
+        return "models/inventory_items/sticker_inspect_2.vmdl_c"
     hits = [k for k in find_files(game, "weapons/models/%s/weapon_*.vmdl_c" % folder)
             if not k.endswith("_mag.vmdl_c")]
     return hits[0] if hits else None
@@ -912,7 +930,7 @@ def build_index(game, progress=None):
         return ""
 
     for did, item in (items.get("items") or {}).items():
-        if isinstance(item, dict) and str(item.get("name", "")).startswith("weapon_") and did.isdigit():
+        if isinstance(item, dict) and (str(item.get("name", "")).startswith("weapon_") or item.get("name") == "item_defuser") and did.isdigit():
             weapons[did] = item["name"]
             weapon_rarity[item["name"]] = item.get("item_rarity") or prefab_rarity(item.get("prefab")) or "common"
     legacy_paints, paint_names, paint_kits = [], {}, {}
@@ -990,8 +1008,10 @@ def build_index(game, progress=None):
         rarity = kc.get("item_rarity") or base.get("item_rarity") or ""
         keychains[kid] = [loc(kc.get("loc_name"), kc.get("name", "")), model, get("keychain_material"),
                           get("image_inventory"), RARITY_STEPS.index(rarity) if rarity in RARITY_STEPS else 0]
+    from . import coin_list, pets, trophy_list
+    trophies = trophy_list.build(items, tokens, loc)
     return {"version": INDEX_VERSION, "stickers": stickers, "collections": [list(c) for c in collections],
-            "weapons": weapons, "legacy_paints": sorted(legacy_paints), "paint_names": paint_names,
+            "pets": pets.read(game), "trophies": trophies, "coins": coin_list.build(items, tokens, loc, trophies, game.exists), "weapons": weapons, "legacy_paints": sorted(legacy_paints), "paint_names": paint_names,
             "paint_kits": paint_kits, "keychains": keychains, "sticker_rarity": sticker_rarity,
             "paint_rarity": paint_rarity, "weapon_rarity": weapon_rarity, "sticker_rank": sticker_rank,
             "rarity_hex": {k: v for k, v in rarity_hex.items() if v}, "gloves": gloves, "glove_paints": glove_paints,

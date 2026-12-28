@@ -2,6 +2,39 @@
 
 Changes in each version of CS2 Weapon Studio, newest first.
 
+## 3.0.0 (2026-12-28)
+
+Viewmodels and agents are put together in the new desktop program now. **Viewmodel mode** and the **Agents** tab are gone from Blender; an imported viewmodel is still changed there.
+
+**New**
+- The desktop program for Windows: every item with search and filters, a live 3D view, and one click to send it to Blender. It installs and updates the add-on and itself.
+- 3D view with stickers and charms you can drag, charm physics, wet and frost, views of the base colour, roughness, metalness and normals, and the game's bloom and colours.
+- Viewmodel tab with a clip sequencer, weapon sounds, muzzle flash, casings and tracers.
+- Agents tab: 79 agents with patches, gloves and a weapon, all third-person animations and a T-Pose.
+- An imported viewmodel brings its agent along. The viewmodel camera sees the arms and the weapon, every other camera sees the agent, and both can be saved as separate pictures.
+- Steam inventories: paste the link of a public one, pick items and import them all at once.
+- **Misc**: grenades, C4, healthshot, defuse kit and multimeter, Major trophies, 534 coins, medals and pins, chickens, and the sticker backing.
+- **Export FBX** saves a gun, a knife or gloves with textures for other programs.
+- The Zeus x27 takes stickers.
+- Textures can be saved to a folder, and **Repair Textures** loads missing ones again from the game files.
+- **CS2 Look** adds the game's bloom and colours in Blender's compositor.
+- **Glitter** switches between the game's two flake sizes.
+- The 8 Ball IGL charm shows its answer, which can be keyframed.
+
+**Changed**
+- Charms hang where the game puts them, move with the part they hang on and rest on the weapon's surface. The physics is new and uses the charm's game file.
+- Identical charms are listed once.
+
+**Fixed**
+- Frost grew over nearly the whole weapon, because one of its textures was black.
+- Tint colours of agents' sleeves and some materials were too bright.
+- Stickers: wear follows the weapon's edges and gaps as in the game, holograms turn at the game's angle, and the soft shadow around a sticker was missing.
+- 13 charms had no glitter.
+- Weapon metal and plastic reflected too much head-on.
+- The Perfect World switch was missing on 9 skins, 2 gloves and 18 stickers, among them Glock-18 | Nuclear Garden and AWP | Acheron.
+
+Items in older projects keep their look until they are imported again.
+
 ## 2.2.2 (2026-12-16)
 
 **Fixed**
@@ -41,7 +74,7 @@ The code is the same as 2.1.1.
 - **Wet** and **Frost** put CS2's rain and frost on weapons, knives, gloves, arms and sleeves. Both are ported from the game's shaders and use its droplet and frost textures. They sit in the **Selected Weapon** box and the sidebar panel, where they can be keyframed, and under **New Imports** and in the **View** step of Viewmodel mode for the next imports. See [Weather](https://github.com/lollpdesu/cs2-weapon-studio-blender#weather).
 - Wet darkens rough parts and cloth and makes smooth parts glossy. The game's raindrops form and dry on surfaces that don't face down, and **Animate** runs them with the timeline.
 - Frost settles on exposed parts and on detail in the colour, such as seams and scratches, and leaves bare skin clear. At 1 it matches a frozen map in the game. On a skin, the first use takes a few seconds to bake the skin's colour.
-- **Sequence** next to **Clip**, in the Agents tab and in the **Animation** step of Viewmodel mode, plays a list of clips one after another, with repeat, speed, blend, hold and cut settings per entry. See [Sequences](https://github.com/lollpdesu/cs2-weapon-studio-blender#sequences).
+- **Sequence** next to **Clip**, in the Agents tab and in the **Animation** step of Viewmodel mode, plays a list of clips one after another, with repeat, speed, blend, hold and cut settings per entry. See [Sequences](https://github.com/lollpdesu/cs2-weapon-studio-blender#viewmodels).
 - **Tweak Layer** adds keys of your own on top of a sequence. Each key stores only your change, so the game's motion goes on underneath.
 - The wear rows of **New Imports** and of the **Gloves** and **Weapon** steps of Viewmodel mode have a lock button like the **Selected Weapon** box. Closed, the slider stops at the skin's float range. Open, the item is imported at the wear set there.
 

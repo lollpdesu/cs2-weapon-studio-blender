@@ -43,6 +43,12 @@ LIQUID_VERSION = 1
 BODY_SHARE = 0.45     # how much of the liquid shows as a lit body (the game lights it like a solid) besides the light through it
 COLOR_NODE = "Charm Color"
 LIQUID_NODE = "Charm Liquid"
+OUTER_NODE = "Glass Surface"
+HIGHLIGHT_NODE, CLEAR_NODE = "Liquid Highlight", "Clear Glass"        # frost covers both on the molotov (weather.py)
+# The molotov's bottle. The game draws it as a solid body (no F_OPAQUE_REFRACT); here it is real glass with the liquid in
+# it, traced like the Butane Buddy's. All of the light goes through, and glass and wine bend it as they do.
+BOTTLE = {"F_OPAQUE_REFRACT": 1, "g_flCubeRefractTransparency": 1.0, "g_flCubeRefractLiquidTransparency": 1.0,
+          "g_flLiquidRefraction": 1.0 / 1.36, "g_flGlassRefraction": 1.0 / 1.5}
 INCH = 0.0254
 # a vector render attribute the lighter charm reads for its slosh (its .z is 1 when hanging still)
 _SLOSH_ATTRIBUTE = 0x4B002DCA
@@ -75,11 +81,16 @@ def _lin(c):
     return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
 
 
-def params(game, vmat_path, seed01):
-    """(shader name, {param: value}) with the pattern's dynamic values applied."""
+# the 8 Ball's material reads the seconds since its last shake, and the moment of it, which says which answer it gives
+_SHAKE_ATTRIBUTE = "$ent_weapon_shake"
+STILL = (99.0, 0.5, 0.0, 0.0)               # not shaken for long: the answer is there (MID, as in the game)
+
+
+def params(game, vmat_path, seed01, shake=STILL):
+    """(shader name, {param: value}) with the pattern's dynamic values applied. shake: see STILL."""
     kv = cp.read_kv3(game, vmat_path) or {}
     p = cp.material_params(game, vmat_path) or {}
-    attrs = {_SLOSH_ATTRIBUTE: (0.0, 0.0, 1.0, 0.0)}
+    attrs = {_SLOSH_ATTRIBUTE: (0.0, 0.0, 1.0, 0.0), _SHAKE_ATTRIBUTE: shake}
     p.update(vfx_expr.dynamic_params(kv, p, seed01, attrs))
     return str(kv.get("m_shaderName") or ""), p
 
@@ -457,14 +468,17 @@ def is_charm_shader(shader):
     return shader.startswith("csgo_weapon") or shader.startswith("csgo_simple_liquid")
 
 
-def build(game, vmat_path, seed01, name=None, arm=None):
-    """A material for one charm .vmat (csgo_weapon or csgo_simple_liquid), or None for other shaders."""
+def build(game, vmat_path, seed01, name=None, arm=None, empties=None):
+    """A material for one charm .vmat (csgo_weapon or csgo_simple_liquid), or None for other shaders. empties: the
+    centre and the level of a liquid that isn't in a charm (the molotov's bottle)."""
     shader, p = params(game, vmat_path, seed01)
     if not is_charm_shader(shader) or p.get("F_STICKERS"):
         return None
+    if empties is not None:
+        p = {**p, **BOTTLE}
     name = name or vmat_path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     if shader.startswith("csgo_simple_liquid"):
-        mat = _build_liquid(game, p, name, arm)
+        mat = _build_liquid(game, p, name, arm, empties)
         store_slosh(game, mat, vmat_path)
     else:
         mat = _build_weapon(game, p, name)
@@ -474,10 +488,10 @@ def build(game, vmat_path, seed01, name=None, arm=None):
     return mat
 
 
-def update_pattern(game, mat, seed01):
+def update_pattern(game, mat, seed01, shake=STILL):
     vmat = mat.get("cs2_charm_vmat")
     if vmat:
-        apply_values(mat, params(game, vmat, seed01)[1])
+        apply_values(mat, params(game, vmat, seed01, shake)[1])
 
 
 # ---------------------------------------------------------------------- csgo_weapon
@@ -555,9 +569,10 @@ def _build_weapon(game, p, name):
         geo = nt.nodes.new("ShaderNodeNewGeometry")
         geo.location = (100, -800)
         nt.links.new(geo.outputs["Normal"], surf.inputs["Normal"])
-    if p.get("F_GLITTER") and not _isdefault(p.get("g_tGlitterNormal"), ""):
+    # many charms use flakes that lie among the game's default textures, and a flat one makes the bumps themselves sparkle
+    if p.get("F_GLITTER") and isinstance(p.get("g_tGlitterNormal"), str) and p["g_tGlitterNormal"]:
         sc = nt.nodes.new("ShaderNodeVectorMath")
-        sc.operation = 'SCALE'
+        sc.operation = 'MULTIPLY_ADD'
         sc.name = sc.label = "Glitter Tiling"
         sc.location = (-150, -1050)
         nt.links.new(uvo, sc.inputs[0])
@@ -593,6 +608,8 @@ def _apply_weapon(nt, p):
         ox, oy = _v(p, "g_vDetailTexCoordOffset")[:2]
         r = math.radians(_f(p, "g_flDetailTexCoordRotation"))
         a, b, c, d = sx * math.cos(r), -sx * math.sin(r), sy * math.sin(r), sy * math.cos(r)
+        # scaled and turned about the texture's middle, as the game's shaders do it
+        ox, oy = 0.5 + ox - 0.5 * (a + b), 0.5 + oy - 0.5 * (c + d)
         # (s, t) = M (u, 1 - v) + offset; Blender reads (s, 1 - t)
         u.inputs[1].default_value = (a, -b, 0.0)
         nt.nodes["Detail U"].inputs[1].default_value = b + ox
@@ -616,7 +633,8 @@ def _apply_weapon(nt, p):
         surf.inputs["Glitter Rainbow Balance"].default_value = _f(p, "g_fGlitterRainbowBalance", 0.25)
     tiling = nt.nodes.get("Glitter Tiling")
     if tiling is not None:
-        tiling.inputs["Scale"].default_value = 1.75 * _f(p, "g_fGlitterScale", 10.0) * _f(p, "g_flUvScale1", 1.0)
+        from . import glitter
+        glitter.tiled(tiling, tiling.get(glitter.MADE_FOR, glitter.BIG) * _f(p, "g_fGlitterScale", 10.0) * _f(p, "g_flUvScale1", 1.0))
 
 
 # ---------------------------------------------------------------------- csgo_simple_liquid
@@ -728,7 +746,7 @@ def set_slosh(mat, up, seed01, stirred=None):
         g.inputs["Up"].default_value = (-grav[0], -grav[1], -grav[2])
 
 
-def _build_liquid(game, p, name, arm):
+def _build_liquid(game, p, name, arm, empties=None):
     mat, nt, out, uv = _new_material(name)
     uvo = uv.outputs["UV"]
     group = nt.nodes.new("ShaderNodeGroup")
@@ -770,8 +788,8 @@ def _build_liquid(game, p, name, arm):
         sep.location = (-520, -500)
         nt.links.new(mask.outputs["Color"], sep.inputs["Color"])
         nt.links.new(sep.outputs[0], group.inputs["Mask"])
-    if arm is not None:
-        center, level = liquid_empties(arm, _v(p, "g_flLiquidCenterOffset")[:3])
+    if arm is not None or empties is not None:
+        center, level = empties or liquid_empties(arm, _v(p, "g_flLiquidCenterOffset")[:3])
         for obj, sock, y in ((level, "Offset World", -750), (center, "Offset Model", -900)):
             tc = nt.nodes.new("ShaderNodeTexCoord")
             tc.object = obj
@@ -803,11 +821,33 @@ def _glass(nt, group, bsdf, nmap):
     little as a lit body and with its own shine, as the game draws it. Shadows let the light through, tinted."""
     new = lambda kind, loc: (lambda n: (setattr(n, "location", loc), n)[1])(nt.nodes.new(kind))
     clear = new("ShaderNodeBsdfPrincipled", (450, -450))
+    clear.name = clear.label = CLEAR_NODE
     for out_name, in_name in (("Tint", "Base Color"), ("Glass IOR", "IOR"), ("Thin", "Thin Wall"),
-                              ("Clear Roughness", "Roughness"), ("Bend", "Normal"),
-                              ("Specular Level", "Specular IOR Level")):
+                              ("Clear Roughness", "Roughness"), ("Bend", "Normal")):
         nt.links.new(group.outputs[out_name], clear.inputs[in_name])
     clear.inputs["Transmission Weight"].default_value = 1.0
+    # what the outside reflects has its own roughness, as in the game: dust and wear are matte on glass one still sees
+    # clearly through. So the glass itself reflects on its inner side only, and a coat does it outside
+    side = new("ShaderNodeNewGeometry", (-240, -700))
+    front = new("ShaderNodeMath", (-60, -700))
+    front.operation = 'SUBTRACT'
+    front.inputs[0].default_value = 1.0
+    nt.links.new(side.outputs["Backfacing"], front.inputs[1])
+    outer = new("ShaderNodeMath", (120, -700))
+    outer.name = outer.label = OUTER_NODE                       # second value: how much of it the frost leaves (weather.py)
+    outer.operation = 'MULTIPLY'
+    nt.links.new(front.outputs[0], outer.inputs[0])
+    outer.inputs[1].default_value = 1.0
+    nt.links.new(outer.outputs[0], clear.inputs["Coat Weight"])
+    nt.links.new(group.outputs["Roughness"], clear.inputs["Coat Roughness"])
+    clear.inputs["Coat IOR"].default_value = 1.5
+    if nmap is not None:
+        nt.links.new(nmap.outputs["Normal"], clear.inputs["Coat Normal"])
+    inner = new("ShaderNodeMath", (280, -600))
+    inner.operation = 'MULTIPLY'
+    nt.links.new(group.outputs["Specular Level"], inner.inputs[0])
+    nt.links.new(side.outputs["Backfacing"], inner.inputs[1])
+    nt.links.new(inner.outputs[0], clear.inputs["Specular IOR Level"])
     body = new("ShaderNodeBsdfPrincipled", (450, -900))         # the liquid lit like a body
     nt.links.new(group.outputs["Body"], body.inputs["Base Color"])
     nt.links.new(group.outputs["Liquid Roughness"], body.inputs["Roughness"])
@@ -819,6 +859,7 @@ def _glass(nt, group, bsdf, nmap):
     nt.links.new(body.outputs[0], lit.inputs[2])
     shine = new("ShaderNodeBsdfGlossy" if hasattr(bpy.types, "ShaderNodeBsdfGlossy") else "ShaderNodeBsdfAnisotropic",
                 (450, -1350))                                   # the liquid's own reflection
+    shine.name = shine.label = HIGHLIGHT_NODE
     nt.links.new(group.outputs["Liquid Roughness"], shine.inputs["Roughness"])
     nt.links.new(group.outputs["Liquid Normal"], shine.inputs["Normal"])
     nt.links.new(group.outputs["Liquid Shine"], shine.inputs["Color"])

@@ -18,7 +18,7 @@ Conventions
 import math
 import bpy
 
-VERSION = 15
+VERSION = 18
 
 LUM = (0.2125000059604645, 0.7153999805450439, 0.07209999859333038)
 HEMI_BIAS = 1.00392162799835205078125  # 256/255
@@ -413,6 +413,11 @@ def get_fit_group():
 INPUTS = [
     (None, "UV", 'NodeSocketVector', None, None, None, "UV used for the weapon / backing textures"),
     (None, "Sticker UV", 'NodeSocketVector', None, None, None, "UV used for all sticker textures"),
+    # (the first numbers on the node, so that a sticker muted by hand passes the occlusion on)
+    (None, "Occlusion", 'NodeSocketFloat', 1.0, 0.0, 1.0,
+     "The weapon's ambient occlusion here, with the stickers below this one"),
+    (None, "Soft Occlusion", 'NodeSocketFloat', 1.0, 0.0, 1.0,
+     "The weapon's ambient occlusion at mip 3: the game shades stickers with this softer one"),
     ("Sticker Color", "Enable Sticker", 'NodeSocketFloat', 1.0, 0.0, 1.0, "g_bEnableSticker0"),
     ("Sticker Color", "Sticker Tint", 'NodeSocketColor', (1.0, 1.0, 1.0, 1.0), None, None, "g_vColorTintSticker0"),
     ("Sticker Color", "Tint Saturate", 'NodeSocketFloat', 1.0, 0.0, 1.0, "g_flTintSaturateSticker0 (UI value)"),
@@ -448,6 +453,11 @@ INPUTS = [
      "On: show Base Shader outside the sticker (stickers inside the weapon material). Off: transparent (sticker planes)"),
     ("Base Weapon", "Weapon Sticker Mask", 'NodeSocketFloat', 1.0, 0.0, 1.0,
      "Where stickers may appear on the weapon: red channel of the weapon's *_sticker_mask_hd (or *_sticker_mask_legacy) texture. 1 = everywhere"),
+    ("Base Weapon", "Weapon Cavity", 'NodeSocketFloat', 0.5, 0.0, 1.0,
+     "The weapon's grooves (dark) and raised parts (bright): green channel of the same texture. Raised parts wear the "
+     "sticker off first, in the grooves it stays. 0.5 = flat"),
+    ("Base Weapon", "Metalness Bias", 'NodeSocketFloat', 1.0, 0.1, 8.0,
+     "How fast the matte color goes where a sticker is partly metal (the weapon material's g_flMetalnessTransitionBias)"),
     ("Sticker Placement", "UV Placement", 'NodeSocketFloat', 0.0, 0.0, 1.0,
      "Place the sticker on the weapon's UV map like CS2 models do (connect the weapon's second UV map to "
      "Sticker UV). Off: Sticker UV is used as is, for sticker planes and legacy sticker meshes"),
@@ -463,6 +473,8 @@ INPUTS = [
     ("Advanced", "DirectX Normals", 'NodeSocketFloat', 0.0, 0.0, 1.0, "Flip green for standard DirectX-style normal maps"),
     ("Advanced", "Invert Glitter Mask", 'NodeSocketFloat', 0.0, 0.0, 1.0, "Glitter mask is stored inverted (compiled g_tSfxMaskSticker0 alpha: black = glitter)"),
     ("Advanced", "Wear Mask From Sticker Alpha", 'NodeSocketFloat', 1.0, 0.0, 1.0, "Read the wear mask from the sticker color's alpha (set automatically when no wear mask texture is given)"),
+    ("Advanced", "Half Metal", 'NodeSocketFloat', 1.0, 0.0, 1.0, "The sticker has partly metal places (glitter, foil, metal under a hologram): shade them like the game"),
+    ("Advanced", "Point Holo", 'NodeSocketFloat', 0.0, 0.0, 1.0, "Where the glitter mask is black the holo mask is read in hard pixels, each with its own hue"),
 ]
 
 FLAG_INPUTS = {
@@ -470,6 +482,7 @@ FLAG_INPUTS = {
     "Holographic", "Clamp Spectrum V", "Foil Using Glitter Mask", "Glitter", "Self Illum", "Paper Backing",
     "Preserve Roughness", "Standard Normal Maps", "DirectX Normals",
     "Invert Glitter Mask", "Wear Mask From Sticker Alpha", "Base Normal Hemi-Oct", "Base Normal DirectX", "UV Placement", "Layer Over Base Shader",
+    "Half Metal", "Point Holo",
 }
 
 OUTPUTS = [
@@ -481,6 +494,7 @@ OUTPUTS = [
     ("Emission", 'NodeSocketColor'),
     ("Glitter", 'NodeSocketColor'),
     ("Sticker Mask", 'NodeSocketFloat'),
+    ("Occlusion", 'NodeSocketFloat'),
 ]
 
 def _build_interface(g):
@@ -594,12 +608,15 @@ def build_main_group(g):
     Sa = wear_mask(*b.image("IMG_WearMask", "Wear Mask (g_tSticker0 A)", uvC_bl, extension='EXTEND'))  # _7426
     a = b.sat(b.mul(Sa, 12.75))                                # _10511 / _24305
 
-    # edge / thickness sample offset by the view-space normal (_17335.w)
+    # edge / thickness: the picture is read again a little to where the surface leans, seen from the camera, and turned
+    # with the sticker (_17335.w of csgo_weapon, which draws the stickers on weapons)
     vt = b.node('ShaderNodeVectorTransform', vector_type='NORMAL', convert_from='WORLD', convert_to='CAMERA')
     b.feed(vt.inputs[0], N_base_world)
-    ncx, _, ncz = b.sep(vt.outputs[0])
-    # off = (dot(cross(up, dir), -N), dot(dir, N)) * 0.01  ->  (N_cam.x, -N_cam.z) * 0.01
-    off = b.comb(b.mul(ncx, 0.009999999776482582), b.mul(ncz, -0.009999999776482582), 0.0)
+    ncx, ncy, _ = b.sep(vt.outputs[0])
+    # off = R(rotation) * (dot(right, -N), dot(up, N)) * 0.01
+    ox, oy = b.mul(ncx, -0.009999999776482582), b.mul(ncy, 0.009999999776482582)
+    csp, snp = b.mixf(1.0, cs, place_on), b.mul(sn, place_on)
+    off = b.comb(b.sub(b.mul(ox, csp), b.mul(oy, snp)), b.add(b.mul(ox, snp), b.mul(oy, csp)), 0.0)
     edge_src = b.vsat(b.vsub(uvC, off))
     Sa_edge = wear_mask(*b.image("IMG_WearMaskEdge", "Wear Mask, edge sample (g_tSticker0 A)", to_bl(edge_src), extension='EXTEND'))
     a2 = b.max(a, b.mul(b.sat(b.mul(Sa_edge, 12.75)), 0.699999988079071))   # _23168.w
@@ -693,21 +710,24 @@ def build_main_group(g):
     self_illum = b.vscale(col, b.mul(b.mul(self_mask, 2.0), I("Self Illum")))   # _12890
 
     # ------------------------------------------------------------------ holographic
-    # The game blends point- and aniso-sampled holo mask/spectrum by the stored glitter mask
-    # (_7714, _25247). Here the holo always takes the smooth (no-glitter) path, so the glitter
-    # mask only drives the glitter.
+    # The game blends point- and aniso-sampled holo mask by the stored glitter mask (_7714): where that is black every
+    # texel keeps its own hue. Only stickers that have such places carry the second reading ("Point Holo").
     SFXc, _ = b.image("IMG_SfxLinear", "Holo Mask (g_tSfxMaskSticker0 RGB)", uvC_bl, extension='EXTEND')
-    h = SFXc                                                   # _7714 with _19338.w = 1
+    SFXp, _ = b.image("IMG_SfxPoint", "Holo Mask, hard pixels (g_tSfxMaskSticker0 RGB)", uvC_bl, 'Closest', 'EXTEND')
+    GMp, _ = b.image("IMG_GlitterMaskPoint", "Glitter Mask, hard pixels (g_tSfxMaskSticker0 A)", uvC_bl, 'Closest', 'EXTEND')
+    h = b.vmix(SFXc, b.vmix(SFXc, SFXp, glitter_amount(GMp)), I("Point Holo"))   # _7714
     hx, hy, hz = b.sep(h)
-    # direction TO the sun; driven by the material's "Sun" object (see apply_sun_driver)
-    sun_node = b.node('ShaderNodeCombineXYZ', hide=False, name=SUN_NODE, label="Sun Direction (driven)")
-    for i, v in enumerate((0.3535534, 0.3535534, 0.8660254)):
-        sun_node.inputs[i].default_value = v
-    sun = b.vnorm(sun_node.outputs[0])
-    cu = b.add(hy, b.add(b.vdot(V, Ngeo), b.vdot(V, sun)))     # _20626.x
+    # where the light comes from: the light around (the game takes it from its probes, weighted by the sticker's own bumps;
+    # here it counts as even) and the sun, as strong as it shines, driven by the material's "Sun" object (set_sun_driver).
+    # The game weighs the light from above and below with the sideways parts of the normal, so tilting up or down doesn't count
+    sun_node = b.node('ShaderNodeCombineXYZ', hide=False, name=SUN_NODE, label="Sun Direction x Strength (driven)")
+    around = b.vadd(b.vmul(b.normal_map(b.flip_y(b.vnorm(n16344))), (1.0, 1.0, 0.0)), b.vadd(sun_node.outputs[0], b.vscale(V, 0.001)))
+    cu = b.add(hy, b.add(b.vdot(V, Ngeo), b.vdot(V, b.vnorm(around))))     # _20626.x
     u_w = b.fract(cu)
     v_w = b.fract(hz)
     v_s = b.mixf(v_w, b.sat(hz), I("Clamp Spectrum V"))        # g_sAnisoClampV vs g_sAniso
+    # 'Smart', never 'Linear': u jumps from 1 to 0 where the rainbow begins again, and there EEVEE's linear reading takes a
+    # tiny, blurred copy of the texture, a thin dashed line across the sticker. (Smart is Cubic, within 0.001 of the game's colours)
     SPL, _ = b.image("IMG_SpectrumLinear", "Holo Spectrum (g_tHoloSpectrumSticker0)", b.comb(u_w, b.sub(1.0, v_s), 0.0), 'Smart', 'EXTEND')
     spec = SPL                                                 # _25247 with _19338.w = 1
     sfx_boost = I("SFX Color Boost")
@@ -723,7 +743,9 @@ def build_main_group(g):
     SCc, _ = b.image("IMG_Scratches", "Sticker Scratches (g_tStickerScratches)", uvC_bl, extension='EXTEND')
     s = b.sub(1.0, b.min(I("Wear Scratches"), b.sep(SCc)[0]))  # _12594
     s2w = b.mixf(s, b.mul(s, 0.5), w)                          # _23653
-    ws = b.sat(w)                                              # _13560
+    # raised parts of the weapon wear the sticker off first, in its grooves it stays (_16206)
+    cavity = b.mul(b.mul(b.mul(w, 2.0), b.sub(I("Weapon Cavity"), 0.5)), b.smoothstep(1.0, 0.85000002384185791015625, w))
+    ws = b.sat(b.add(w, cavity))
     pb = I("Paper Backing")
     by = I("Wear Bias Y")
     bx = I("Wear Bias X")
@@ -764,8 +786,33 @@ def build_main_group(g):
     w_final = b.vmix(w_base, b.vnorm(n17845), apply)           # _17121 (sticker normal)
     N_final = b.normal_map(b.flip_y(w_final))                  # _14788
 
-    base_col = albedo
-    glit_col = glit
+    # The weapon's sticker mask (red channel of *_sticker_mask_hd or _legacy) limits where stickers may appear.
+    allowed = b.sat(I("Weapon Sticker Mask"))
+    # the weapon's baked shadows are softer under a sticker (_16221), and the sticker's edge, which reaches a little
+    # past its picture, throws a thin one on the weapon next to it: _17148 = mix(_18168, _16221, _11402.w)
+    soft = b.min(b.pow(b.sat(I("Soft Occlusion")), 0.75), b.add(b.mul(a, 0.5), 0.5))
+    occlusion = b.mixf(I("Occlusion"), soft, b.mul(b.mul(alpha11, apply), allowed))
+    # what a sticker lights by itself doesn't get darker in the shadows (the weapon's material puts them on everything)
+    emis = b.vscale(emis, b.div(1.0, b.max(occlusion, 0.05)))
+
+    # What the surface reflects is taken off the matte color and off the glitter (_7300 + _23385), and the matte color goes
+    # with a power of the metalness. The Principled BSDF gets a color and a metalness that give the same two parts.
+    nv = b.max(b.vdot(V, N_final), 0.02)
+    rr = b.min(b.max(rough, 0.03), 1.0)
+    rx, ry = b.sub(1.0, rr), b.add(b.mul(rr, -0.0275), 0.0425)
+    rz, rw = b.add(b.mul(rr, -0.572), 1.04), b.add(b.mul(rr, 0.022), -0.04)
+    a4 = b.add(b.mul(b.min(b.mul(rx, rx), b.math('POWER', 2.0, b.mul(nv, -9.28))), rx), ry)
+    envA, envB = b.add(b.mul(a4, -1.04), rz), b.add(b.mul(a4, 1.04), rw)
+    more = b.sub(b.div(1.0, b.max(b.add(envA, envB), 0.1)), 1.0)
+
+    def kept(f0):
+        return b.vmax(b.vsub(1.0, b.vmul(b.vadd(b.vscale(f0, envA), envB), b.vadd(b.vscale(f0, more), 1.0))), 0.0)
+    left = kept(b.vmix((0.04, 0.04, 0.04), albedo, metal))
+    plain = b.sep(kept(b.comb(0.04, 0.04, 0.04)))[0]           # what the Principled BSDF takes off by itself
+    matte = b.vscale(left, b.div(b.pow(b.sub(1.0, metal), I("Metalness Bias")), plain))
+    base_col = b.vmix(albedo, b.vmul(albedo, b.vadd(matte, metal)), I("Half Metal"))
+    metal_in = b.mixf(metal, b.div(metal, b.max(b.add(metal, b.lum(matte)), 0.0001)), I("Half Metal"))
+    glit_col = b.vmul(glit, left)
 
     p = b.node('ShaderNodeBsdfPrincipled', hide=False)
     try:
@@ -773,7 +820,7 @@ def build_main_group(g):
     except TypeError:
         pass
     b.feed(p.inputs['Base Color'], base_col)
-    b.feed(p.inputs['Metallic'], metal)
+    b.feed(p.inputs['Metallic'], metal_in)
     b.feed(p.inputs['Roughness'], rough)
     b.feed(p.inputs['Normal'], N_final)
     b.feed(p.inputs['IOR'], 1.5)  # F0 = ((1.5-1)/(1.5+1))^2 = 0.04 = g_flReflectance
@@ -792,8 +839,7 @@ def build_main_group(g):
     b.feed(add.inputs[0], p.outputs[0])
     b.feed(add.inputs[1], dif.outputs[0])
 
-    # The weapon's sticker mask (red channel of *_sticker_mask_hd or _legacy) limits where stickers may appear.
-    fa = b.mul(fa, b.sat(I("Weapon Sticker Mask")))
+    fa = b.mul(fa, allowed)
     # Outside the sticker coverage: transparent (sticker planes), or the weapon's own shader when the
     # sticker is layered over it inside the weapon material. The coverage is applied exactly once.
     clear = b.node('ShaderNodeBsdfTransparent', hide=False)
@@ -811,9 +857,10 @@ def build_main_group(g):
     b.feed(go.inputs["Metallic"], metal)
     b.feed(go.inputs["Roughness"], rough)
     b.feed(go.inputs["Normal"], N_final)
-    b.feed(go.inputs["Emission"], emis)
+    b.feed(go.inputs["Emission"], self_illum)
     b.feed(go.inputs["Glitter"], glit)
     b.feed(go.inputs["Sticker Mask"], fa)
+    b.feed(go.inputs["Occlusion"], occlusion)
 
     auto_layout(g)
     g["cs2_version"] = VERSION

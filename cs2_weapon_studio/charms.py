@@ -4,19 +4,19 @@ items_game keychain_definitions name each charm's model (pedestal_display_model,
 weapons/keychains/), an optional material override (keychain_material: community charms share one blank
 model) and, for souvenir highlight charms, a "base" charm whose model they use.
 
-Every charm model hangs from bone joint1 (the ring) along -Z: joint1 -> joint2 (chain link) -> joint3 (the
-charm). The game swings it with cloth physics (a FeModel in the PHYS block); here a small verlet chain does
-the same (see the physics section), so the charm swings when the weapon moves on the timeline.
+Every charm model hangs from bone joint1 (the rivet) along -Z: joint1 -> joint2 (chain link) -> joint3 (the
+charm). The game swings it with cloth physics; charm_swing.py works out the same three hinges when the weapon
+moves on the timeline.
 
 Placement: a console link stores the point the charm hangs from as offset_x/y/z, a point of the weapon model
-in inches (Source axes). Without one the weapon's "keychain" attachment is used. The charm keeps the weapon's
-axes, so its face looks out of the weapon's side.
+in inches (Source axes). Without one it hangs at the weapon model's default charm area. The charm's mount lies
+flat on the surface there and moves with that part of the weapon (see charm_places.py).
 
 The sticker slab (kc_sticker_display_case) is a charm whose material has the weapon sticker feature: its
 wrapped sticker goes into sticker slot 0 on its second UV map, centred and covering all of it.
 """
 
-import math
+import json
 
 import bpy
 import numpy as np
@@ -26,6 +26,8 @@ from mathutils.bvhtree import BVHTree
 
 from . import anim
 from . import charm_mats
+from . import charm_places
+from . import charm_swing
 from . import importer
 from . import materials as mats
 from . import meshdata as md
@@ -87,6 +89,17 @@ def pattern_seed(pattern):
     return min(max(int(pattern), 0), 100000) / 100000.0
 
 
+def takes_answer(arm):
+    """The 8 Ball: it says A, B or MID."""
+    return "8ball" in str(arm.get("cs2_charm", "")).lower()
+
+
+def _shake_of(arm):
+    """The state of the 8 Ball as its material reads it: the answer comes from 1 to 3 seconds after a shake."""
+    shown = min(max(float(arm.get("cs2_charm_shown", 1.0)), 0.0), 1.0)
+    return (1.0 + 2.0 * shown, min(max(int(arm.get("cs2_charm_answer", 0)), 0), 2) + 0.5, 0.0, 0.0)
+
+
 def set_pattern(context, arm, pattern):
     """Re-evaluate the pattern-dependent material values of a charm (hue, brightness, liquid level, ...)."""
     from . import browser as br
@@ -100,17 +113,11 @@ def set_pattern(context, arm, pattern):
         own.make_own(ch)
         for slot in ch.material_slots:
             if slot.material is not None and slot.material.get("cs2_charm_vmat"):
-                charm_mats.update_pattern(game, slot.material, pattern_seed(pattern))
+                charm_mats.update_pattern(game, slot.material, pattern_seed(pattern), _shake_of(arm))
 
 
-def charm_point(model, legacy, offset=None):
-    """The point (Blender, metres, weapon space) the charm hangs from."""
-    if offset is not None and any(abs(v) > 1e-6 for v in offset):
-        return Vector(importer.to_blender(np.asarray(offset, np.float64)).tolist())
-    _name, att = importer._attachment(model, "keychain", legacy)
-    if att is None:
-        return Vector((0.0, 0.0, 0.0))
-    return Vector(importer.to_blender(att[:3, 3]).tolist())
+def _moved(offset):
+    return offset is not None and any(abs(v) > 1e-6 for v in offset)
 
 
 SNAP_DEFAULT, SNAP_CUSTOM = 0.012, 0.004      # the furthest a mount is moved in: at the game's point, at a link's own
@@ -127,49 +134,75 @@ def _mount(m):
     return 0.0008, 0.003
 
 
-def _gap(weapon, point, back, radius, most):
-    """How far the mount floats in front of the gun (metres), or 0. Some of the game's hang points lie off the surface,
-    the Desert Eagle's by 5.5 mm. Measured straight in (charms hang on the gun's +X side) over the mount's disc: its
-    middle touches, and no part of it sinks in by more than a millimetre."""
+def _gap(weapon, mount, back, radius, most):
+    """How far the mount floats in front of the gun (metres), or 0: some hang points lie off the surface. Measured
+    straight in over the mount's disc: its middle touches, and no part of it sinks in by more than a millimetre."""
     me = weapon.data
     bvh = BVHTree.FromPolygons([v.co for v in me.vertices], [tuple(p.vertices) for p in me.polygons])
+    out = mount.to_3x3().col[0].normalized()
     far = []
     for i in range(-2, 3):
         for j in range(-2, 3):
             if i * i + j * j <= 4:
-                hit = bvh.ray_cast(point + Vector((0.02, i * radius / 2, j * radius / 2)), Vector((-1.0, 0.0, 0.0)), 0.05)[0]
-                far.append(point.x - hit.x if hit is not None else 1.0)
+                hit = bvh.ray_cast(mount @ Vector((0.02, i * radius / 2, j * radius / 2)), -out, 0.05)
+                far.append(hit[3] - 0.02 if hit[0] is not None else 1.0)
     far.sort()
     gap = min(far[len(far) // 2], far[0] + 0.001) - back
     return gap if 0.0003 < gap <= most else 0.0
 
 
-def settle(weapon, arm, back, radius, most=SNAP_DEFAULT):
-    """Put the charm's mount on the gun's surface."""
-    point = arm.location.copy()
-    arm.location.x -= _gap(weapon, point, back, radius, most)
+def settle(weapon, arm, place, back, radius, most=SNAP_DEFAULT):
+    """Hang the charm at a place (charm_places.Place): its mount flat on the gun's surface, moving with that part."""
+    mount = charm_places.matrix(place)
+    mount.translation -= mount.to_3x3().col[0] * _gap(weapon, mount, back, radius, most)
+    size = arm.matrix_basis.to_scale()
+    arm.matrix_basis = mount @ Matrix.Diagonal(size.to_4d())
     arm["cs2_charm_mount"] = (back, radius, most)
-    arm["cs2_charm_point"], arm["cs2_charm_at"] = tuple(point), tuple(arm.location)
+    arm["cs2_charm_point"], arm["cs2_charm_at"] = importer.to_blender(place.point).tolist(), tuple(arm.location)
+    _ride(weapon, arm, place.bone)
 
 
-def resettle(weapon, arm, shift):
-    """The gun's mesh was swapped and its hang point moved by `shift`: the charm follows, onto the new surface. One
-    that was moved by hand only follows."""
+BONE_CONSTRAINT = "CS2 Charm Place"
+
+
+def _ride(weapon, arm, bone):
+    """The charm moves with the part of the weapon it hangs on (the slide, the magazine)."""
+    con = arm.constraints.get(BONE_CONSTRAINT)
+    if con is not None:
+        arm.constraints.remove(con)
+    rig = importer.armature_of(weapon)
+    if rig is None or bone not in rig.data.bones:
+        return
+    con = arm.constraints.new('ARMATURE')
+    con.name = BONE_CONSTRAINT
+    con.show_expanded = False
+    target = con.targets.new()
+    target.target, target.subtarget = rig, bone
+
+
+def resettle(weapon, arm, model, was, legacy):
+    """The gun's mesh was swapped for its other model (read from `model`): the charm moves to the same place on that one.
+    One that was moved by hand only follows."""
+    a, b = (importer._attachment(model, "keychain", x)[1] for x in (was, legacy))
+    shift = b[:3, 3] - a[:3, 3] if a is not None and b is not None else np.zeros(3)
     mount, at = arm.get("cs2_charm_mount"), arm.get("cs2_charm_at")
     if mount is None or at is None or (arm.location - Vector(at)).length > 1e-5:
-        arm.location += shift
+        arm.location += Vector(importer.to_blender(shift).tolist())
         return
-    arm.location = Vector(arm["cs2_charm_point"]) + shift
-    settle(weapon, arm, *mount)
+    if mount[2] < SNAP_DEFAULT - 1e-6:          # its link moved it
+        place = charm_places.nearest(model, legacy, charm_places.to_game(arm["cs2_charm_point"]) + shift)
+    else:
+        place = charm_places.default(model, legacy)
+    settle(weapon, arm, place, *mount)
 
 
 def takes_charm(weapon):
     """Guns hang charms, knives and gloves don't."""
     from . import weapon_slots
-    return weapon is not None and weapon.get("cs2_weapon") in weapon_slots.WEAPONS
+    return weapon is not None and weapon_slots.takes_charm(weapon.get("cs2_weapon"))
 
 
-def import_charm(context, game, weapon, charm, offset=None, pattern=0, sticker=None, physics=True, location=None):
+def import_charm(context, game, weapon, charm, offset=None, pattern=0, sticker=None, physics=True, location=None, answer=0):
     """Hang a charm on `weapon` (the weapon mesh object), or with weapon None place it on its own at `location`.
     charm: an index entry [name, model, material override, image]. sticker: a sticker index entry for a sticker
     slab, or None. Returns the charm's armature object."""
@@ -179,13 +212,11 @@ def import_charm(context, game, weapon, charm, offset=None, pattern=0, sticker=N
         raise RuntimeError("charm model not found: %s" % model_path)
     model = md.Model(raw)
     m = _merged_mesh(model)
-    if weapon is None:
-        point = Vector(location or context.scene.cursor.location)
-    elif not takes_charm(weapon):
-        raise RuntimeError("charms only hang on guns")
-    else:
-        wmodel = md.Model(game.read(importer.cd.weapon_model_path(game, importer.ws.folder(weapon["cs2_weapon"]))))
-        point = charm_point(wmodel, bool(weapon.get("cs2_legacy_model")), offset)
+    if weapon is not None:
+        if not takes_charm(weapon):
+            raise RuntimeError("charms only hang on guns")
+        gun, legacy = importer.load_model(game, weapon["cs2_weapon"]), bool(weapon.get("cs2_legacy_model"))
+        place = charm_places.nearest(gun, legacy, offset) if _moved(offset) else charm_places.default(gun, legacy)
 
     coll = weapon.users_collection[0] if weapon is not None and weapon.users_collection else context.collection
     me = importer._build_mesh(name, m)
@@ -212,10 +243,9 @@ def import_charm(context, game, weapon, charm, offset=None, pattern=0, sticker=N
     if weapon is not None:
         arm.parent = weapon
         arm.matrix_parent_inverse = Matrix.Identity(4)
-    arm.matrix_basis = Matrix.Translation(point)
-    if weapon is not None:
-        custom = offset is not None and any(abs(v) > 1e-6 for v in offset)
-        settle(weapon, arm, *_mount(m), SNAP_CUSTOM if custom else SNAP_DEFAULT)
+        settle(weapon, arm, place, *_mount(m), SNAP_CUSTOM if _moved(offset) else SNAP_DEFAULT)
+    else:
+        arm.matrix_basis = Matrix.Translation(Vector(location or context.scene.cursor.location))
 
     reset_pose(arm)
     arm["cs2_charm"] = model_path
@@ -223,11 +253,19 @@ def import_charm(context, game, weapon, charm, offset=None, pattern=0, sticker=N
     arm["cs2_charm_name"] = name
     arm["cs2_charm_pattern"] = int(pattern)
     obj["cs2_charm_mesh"] = 1
+    if answer and takes_answer(arm):
+        arm["cs2_charm_answer"] = int(answer)
+        set_pattern(context, arm, pattern)
 
     if sticker is not None:
         _slab_sticker(context, obj, sticker)
     if physics:
-        add_physics(context, arm, obj)
+        add_physics(arm, obj, model)
+        context.view_layer.update()
+        hang_still(arm, context.scene)
+    if weapon is not None:
+        from . import glitter
+        glitter.refresh(weapon)
     return arm
 
 
@@ -268,229 +306,233 @@ def _slab_sticker(context, obj, sticker):
 
 # ---------------------------------------------------------------------- physics
 #
-# The game swings charms with position-based cloth (FeModel): joint1 is pinned, the rest hangs on rods.
-# Same idea here, as a small verlet chain stepped on every frame change: the head of joint2 is pinned to the
-# charm's armature (which follows the weapon); the head of joint3 and the charm's centre of mass are free
-# points on rods of their rest length, pulled by gravity. joint2 and joint3 turn to follow the rods.
+# charm_swing.py works out the three angles of a charm's hinges from the cloth in its model. The charm remembers that
+# cloth as numbers ("cs2_charm_chain"), so a scene swings the same without the game. Every frame of the timeline moves
+# the swing on from the one before.
 
-SUBSTEPS = 6
-SLOSH_RATE, SLOSH_DAMPING, SLOSH_GAIN = 1.8, 0.12, 1.4       # swings per second, share of the critical damping, push
-SLOSH_MOST = 0.45             # the surface breaks up beyond this
-ITERATIONS = 4
-_STATE = {}          # armature name -> dict(ptr, frame, points, previous points, per-frame cache)
+DAMPING = 0.15               # the setting that swings like the game
+_STATE = {}                  # armature name -> _Moving
+
+
+class _Moving:
+    """What is kept of a swinging charm between two frames."""
+
+    def __init__(self, arm):
+        self.ptr, self.frame = arm.as_pointer(), None
+        self.swing = charm_swing.Swing(_chain(arm))
+        self.cache, self.poses = {}, {}         # frame -> everything that changes, frame -> the three angles
+        self.under = None                       # which gun the charm rests on
+        self.still = None                       # (for which place, the swing hanging still there)
+        self.shown = None                       # (the three angles the bones show, how the bones were turned for them)
+        self.dry = None                         # the pattern for which no material has a liquid
+        self.level = None                       # what the liquid's surface shows
+
+
+def _chain(arm):
+    """The charm's cloth. A charm hung with an older version gets it from the game, or without the game a plain one."""
+    text = arm.get("cs2_charm_chain")
+    if text:
+        return charm_swing.without_weights(json.loads(text))
+    chain = None
+    try:
+        from . import browser as br
+        from . import cs2data as cd
+        raw = cd.Game.open(br.cs2_root(bpy.context)).read(_model_path(arm["cs2_charm"]))
+        chain = charm_swing.read_chain(md.Model(raw)) if raw is not None else None
+    except Exception as e:
+        print("CS2 charm: cloth not read:", e)
+    if chain is None:
+        bones = arm.data.bones
+        tip = bones["joint3"].matrix_local @ Vector(arm.get("cs2_charm_tip") or (0.0, 0.02, 0.0))
+        chain = charm_swing.plain_chain([np.array(bones[n].matrix_local.translation) / importer.INCH for n in CHAIN],
+                                        np.array(tip) / importer.INCH)
+    if arm.library is None:
+        arm["cs2_charm_chain"] = json.dumps(chain)
+    return chain
+
+
+def _swings(obj):
+    return obj.type == 'ARMATURE' and (obj.get("cs2_charm_chain") or obj.get("cs2_charm_tip")) is not None \
+        and all(n in obj.pose.bones for n in CHAIN)
 
 
 def reset_pose(arm):
-    """The charm's bones at rest, and no swing carried over: a new charm often gets the name of one deleted before,
-    and its saved swing (points where that weapon was) would bend the new charm's bones."""
+    """The charm's bones at rest, and no swing carried over: a new charm often gets the name of one deleted before."""
     _STATE.pop(arm.name, None)
     for pb in arm.pose.bones:
         pb.matrix_basis = Matrix.Identity(4)
 
 
-def add_physics(context, arm, mesh_obj):
-    """Turn on the swing for a charm armature: store the charm's centre of mass in joint3's space."""
+def add_physics(arm, mesh_obj, model):
+    """Turn on the swing for a charm armature."""
     bones = arm.data.bones
     if not all(b in bones for b in CHAIN):
         return False
-    vg = mesh_obj.vertex_groups.get("joint3")
-    pts = []
-    if vg is not None:
-        for v in mesh_obj.data.vertices:
-            if any(g.group == vg.index and g.weight > 0.5 for g in v.groups):
-                pts.append(v.co.copy())
-    b3 = bones["joint3"]
-    if pts:
-        c = sum(pts, Vector()) / len(pts)              # mesh space = armature space (child, identity)
-    else:
-        c = b3.matrix_local @ Vector((0.0, b3.length, 0.0))
-    tip = b3.matrix_local.inverted() @ c
-    if tip.length < 1e-5:
-        tip = Vector((0.0, 0.005, 0.0))
+    # the charm's middle in joint3's space (older versions of the add-on swing by it)
+    group = mesh_obj.vertex_groups.get("joint3")
+    pts = [v.co for v in mesh_obj.data.vertices
+           if group is not None and any(g.group == group.index and g.weight > 0.5 for g in v.groups)]
+    tip = bones["joint3"].matrix_local.inverted() @ (sum(pts, Vector()) / len(pts)) if pts else Vector((0.0, 0.02, 0.0))
     arm["cs2_charm_tip"] = list(tip)
+    chain = charm_swing.read_chain(model)
+    if chain is not None:
+        arm["cs2_charm_chain"] = json.dumps(chain)
     arm.cs2studio_charm.physics = True
-    for n in ("joint2", "joint3"):
-        arm.pose.bones[n].rotation_mode = 'QUATERNION'
     return True
 
 
-def _rest_points(arm_mw, arm):
-    """World positions of joint2's head (pinned), joint3's head and the centre of mass at rest."""
-    b2, b3 = arm.data.bones["joint2"], arm.data.bones["joint3"]
-    p2 = arm_mw @ b2.matrix_local.translation
-    p3 = arm_mw @ b3.matrix_local.translation
-    p4 = arm_mw @ (b3.matrix_local @ Vector(arm["cs2_charm_tip"]))
-    return p2, p3, p4
+def _rest_on_gun(arm, st):
+    """Give the swing the side of the gun the charm hangs on, when that changed."""
+    weapon = arm.parent
+    if weapon is None or weapon.type != 'MESH' or not weapon.get("cs2_weapon"):
+        weapon = None
+    mount = arm.matrix_parent_inverse @ arm.matrix_basis
+    key = weapon and (weapon.data.name, len(weapon.data.vertices), tuple(round(x, 6) for row in mount for x in row))
+    if key == st.under:
+        return
+    st.under = key
+    if weapon is None or abs(mount.determinant()) < 1e-12:
+        st.swing.rest_on(None, None)
+        return
+    me = weapon.data
+    me.calc_loop_triangles()
+    points, tris = np.empty(len(me.vertices) * 3, np.float32), np.empty(len(me.loop_triangles) * 3, np.int32)
+    me.vertices.foreach_get("co", points)
+    me.loop_triangles.foreach_get("vertices", tris)
+    back = np.array(mount.inverted())
+    points = (points.reshape(-1, 3) @ back[:3, :3].T + back[:3, 3]) / importer.INCH
+    st.swing.rest_on(points, tris.reshape(-1, 3))
 
 
-def _step(st, pin, lengths, gravity, damping, dt):
-    p3, p4 = st["p"]
-    q3, q4 = st["q"]
-    g = Vector((0.0, 0.0, -9.81 * gravity)) * (dt * dt)
-    keep = 1.0 - damping
-    n3 = p3 + (p3 - q3) * keep + g
-    n4 = p4 + (p4 - q4) * keep + g
-    l23, l34 = lengths
-    for _ in range(ITERATIONS):
-        d = n3 - pin                                   # rod pinned at joint2's head
-        if d.length > 1e-9:
-            n3 = pin + d.normalized() * l23
-        d = n4 - n3                                    # rod joint3 -> centre of mass (equal masses)
-        if d.length > 1e-9:
-            corr = d.normalized() * ((d.length - l34) * 0.5)
-            n3 = n3 + corr
-            n4 = n4 - corr
-    d = n3 - pin
-    if d.length > 1e-9:
-        n3 = pin + d.normalized() * l23
-    st["q"] = (p3, p4)
-    st["p"] = (n3, n4)
+def _world(matrix):
+    """An object's place in the world, in inches."""
+    m = np.array(matrix)
+    m[:3, 3] /= importer.INCH
+    return m
 
 
-def _swing(rest, head, d0, d1):
-    """`rest` (armature space) turned about `head` by the shortest rotation from direction d0 to d1."""
-    if d0.length < 1e-9 or d1.length < 1e-9:
-        return rest
-    q = d0.rotation_difference(d1)
-    return Matrix.Translation(head) @ q.to_matrix().to_4x4() @ Matrix.Translation(-head) @ rest
+def _pose(arm, swing, turns):
+    """Turn joint1, joint2 and joint3 about their hinges."""
+    before = Matrix.Identity(4)
+    for name, (at, axis, _lo, _hi), (r, o, _a) in zip(CHAIN, swing.hinges, swing.frames(turns)):
+        now = Matrix(np.vstack((np.column_stack((r, (o - r @ at) * importer.INCH)), (0.0, 0.0, 0.0, 1.0))).tolist())
+        pb = arm.pose.bones[name]
+        if pb.rotation_mode != 'QUATERNION':
+            pb.rotation_mode = 'QUATERNION'
+        rest = pb.bone.matrix_local
+        pb.matrix_basis = rest.inverted() @ before.inverted() @ now @ rest
+        before = now
 
 
-def _pose(arm, arm_mw, p3, p4):
-    """Turn joint2 / joint3 (swing only, their twist stays) so their rods point at the simulated points."""
-    inv = arm_mw.inverted()
-    b1, b2, b3 = (arm.data.bones[n] for n in CHAIN)
-    pb1, pb2, pb3 = (arm.pose.bones[n] for n in CHAIN)
-    tip = Vector(arm["cs2_charm_tip"])
-    # joint1 as currently posed (armature space); joint2 / joint3 rest relative to their parents
-    rest2 = pb1.matrix @ (b1.matrix_local.inverted() @ b2.matrix_local)
-    head2 = rest2.translation
-    rest3_in2 = b2.matrix_local.inverted() @ b3.matrix_local
-    m2 = _swing(rest2, head2, (rest2 @ rest3_in2).translation - head2, (inv @ p3) - head2)
-    pb2.matrix_basis = rest2.inverted() @ m2
-    rest3 = m2 @ rest3_in2
-    head3 = rest3.translation
-    m3 = _swing(rest3, head3, (rest3 @ tip) - head3, (inv @ p4) - head3)
-    pb3.matrix_basis = rest3.inverted() @ m3
+def _hang(arm, world, st, gravity):
+    """The swing hanging still where the charm is now."""
+    _rest_on_gun(arm, st)
+    key = (st.under, gravity, tuple(np.round(world[2, :3], 5)), tuple(np.round(world[:3, :3].ravel(), 3)))
+    if st.still is not None and st.still[0] == key:
+        st.swing.restore(st.still[1])
+        st.swing.place(world)
+    else:
+        st.swing.settle(world, gravity)
+        st.still = (key, st.swing.state())
 
 
-def _reset(arm, arm_mw, gravity=1.0, fps=24.0):
-    """Start state: the charm already hanging still under gravity (settled from its model pose)."""
-    pin, p3, p4 = _rest_points(arm_mw, arm)
-    st = {"ptr": arm.as_pointer(), "frame": None, "p": (p3.copy(), p4.copy()), "q": (p3.copy(), p4.copy()),
-          "cache": {}, "rel": {}}
-    lengths = ((p3 - pin).length, (p4 - p3).length)
-    if gravity > 0.0:
-        for _ in range(400):
-            _step(st, pin, lengths, gravity, 0.08, 1.0 / (fps * SUBSTEPS))
-        st["q"] = tuple(v.copy() for v in st["p"])
+def _moving(arm):
+    st = _STATE.get(arm.name)
+    if st is None or st.ptr != arm.as_pointer():        # or saved for another armature that had this name
+        st = _STATE[arm.name] = _Moving(arm)
     return st
 
 
-def _between(arm, arm_mw, st, frame, part):
-    """A moment between two frames, as motion blur asks for: the rods' ends seen from the weapon, blended towards the
-    next frame (or carried on from the last one while the next isn't simulated yet)."""
-    a, b, c = (st["rel"].get(f) for f in (frame, frame + 1, frame - 1))
+def hang_still(arm, scene):
+    """Show a charm hanging still, as it starts."""
+    if not _swings(arm) or not arm.cs2studio_charm.physics:
+        return
+    st = _moving(arm)
+    _hang(arm, _world(arm.matrix_world), st, arm.cs2studio_charm.gravity)
+    _show(arm, st, scene.frame_current)
+
+
+def _show(arm, st, frame):
+    st.frame = frame
+    st.cache[frame] = st.swing.state()
+    turns = st.poses[frame] = st.swing.pose()
+    # bones that are set make Blender work out the charm again, so one that hangs still is left alone (many weapons in a scene)
+    if st.shown is None or st.shown[0] != turns or st.shown[1] != _turned(arm):
+        _pose(arm, st.swing, turns)
+        st.shown, st.level = (turns, _turned(arm)), None
+    _slosh(arm, st)
+
+
+def _turned(arm):
+    return [tuple(arm.pose.bones[n].rotation_quaternion) for n in CHAIN]
+
+
+def _between(arm, st, frame, part):
+    """A moment between two frames, as motion blur asks for: blended towards the next frame, or carried on from the last
+    one while the next isn't simulated yet."""
+    a, b, c = (st.poses.get(f) for f in (frame, frame + 1, frame - 1))
     if a is None:
         return
     if b is not None:
-        r = [x.lerp(y, part) for x, y in zip(a, b)]
+        a = tuple(x + (y - x) * part for x, y in zip(a, b))
     elif c is not None:
-        r = [x + (x - y) * part for x, y in zip(a, c)]
-    else:
-        r = a
-    pin = _rest_points(arm_mw, arm)[0]
-    _pose(arm, arm_mw, pin + r[0], pin + r[1])
+        a = tuple(x + (x - y) * part for x, y in zip(a, c))
+    _pose(arm, st.swing, a)
+    st.shown = None
 
 
 def update(scene, depsgraph=None):
-    """Step every charm with physics to the scene's current frame."""
-    frame = scene.frame_current
-    part = scene.frame_subframe
+    """Swing every charm with physics on to the scene's current frame."""
+    frame, part = scene.frame_current, scene.frame_subframe
     fps = scene.render.fps / max(scene.render.fps_base, 1e-6)
-    for arm in [o for o in scene.objects if o.type == 'ARMATURE' and o.get("cs2_charm_tip") is not None]:
+    for arm in [o for o in scene.objects if _swings(o)]:
         props = arm.cs2studio_charm
         if not props.physics:
             if _STATE.pop(arm.name, None) is not None:
-                for n in ("joint2", "joint3"):
-                    pb = arm.pose.bones.get(n)
-                    if pb is not None:
-                        pb.matrix_basis = Matrix.Identity(4)
+                for n in CHAIN:
+                    arm.pose.bones[n].matrix_basis = Matrix.Identity(4)
+            continue
+        st = _moving(arm)
+        if part > 1e-4:
+            _between(arm, st, frame, part)
             continue
         ev = arm.evaluated_get(depsgraph) if depsgraph is not None else arm
-        arm_mw = ev.matrix_world.copy()
-        st = _STATE.get(arm.name)
-        if st is not None and st.get("ptr") != arm.as_pointer():
-            st = None                                  # saved for another armature that had this name
-        if part > 1e-4:
-            if st is not None:
-                _between(arm, arm_mw, st, frame, part)
-            continue
-        if st is None or frame <= scene.frame_start:
-            st = _STATE[arm.name] = _reset(arm, arm_mw, props.gravity, fps)
-        if st["frame"] == frame:
-            pass
-        elif st["frame"] is not None and frame == st["frame"] + 1:
-            pin, r3, r4 = _rest_points(arm_mw, arm)
-            lengths = ((r3 - pin).length, (r4 - r3).length)
-            damping = min(max(props.damping, 0.0), 1.0) / SUBSTEPS
-            for _ in range(SUBSTEPS):
-                _step(st, pin, lengths, props.gravity, damping, 1.0 / (fps * SUBSTEPS))
-        elif frame in st["cache"]:
-            st["p"], st["q"] = st["cache"][frame]
-        else:
-            # jumped to a frame that wasn't simulated: start from rest here
-            fresh = _reset(arm, arm_mw, props.gravity, fps)
-            st["p"], st["q"] = fresh["p"], fresh["q"]
-        st["frame"] = frame
-        st["cache"][frame] = (tuple(v.copy() for v in st["p"]), tuple(v.copy() for v in st["q"]))
-        pin = _rest_points(arm_mw, arm)[0]
-        st["rel"][frame] = (st["p"][0] - pin, st["p"][1] - pin)
-        _pose(arm, arm_mw, *st["p"])
-        _slosh(arm, st, frame, fps, props.gravity)
+        world = _world(ev.matrix_world)
+        if frame <= scene.frame_start or st.frame is None:
+            st.cache.clear()
+            st.poses.clear()
+            _hang(arm, world, st, props.gravity)
+        elif frame == st.frame + 1:
+            st.swing.move(world, 1.0 / fps, props.gravity, max(props.damping, 0.0) / DAMPING)
+        elif frame in st.cache:
+            st.swing.restore(st.cache[frame])
+        else:                                           # jumped to a frame that wasn't simulated: it starts here
+            _hang(arm, world, st, props.gravity)
+        _show(arm, st, frame)
 
 
-def _felt_up(st, frame, fps, gravity):
-    """The "up" the charm's contents feel: world up against the charm's acceleration (centre of mass, from
-    the last simulated frames; two frames averaged so single-frame jolts don't flicker)."""
-    tips = [st["cache"].get(frame - k) for k in range(4)]
-    accs = []
-    for k in range(2):
-        a, b, c = tips[k], tips[k + 1], tips[k + 2]
-        if a is None or b is None or c is None:
-            continue
-        accs.append((a[0][1] - b[0][1] * 2.0 + c[0][1]) * (fps * fps))
-    acc = sum(accs, Vector()) / len(accs) if accs else Vector()
-    up = Vector((0.0, 0.0, 9.81 * max(gravity, 0.01))) + acc
-    return up.normalized() if up.length > 1e-6 else Vector((0.0, 0.0, 1.0))
-
-
-def _slosh(arm, st, frame, fps, gravity):
-    """Liquid charms: tilt and agitate the liquid by the charm's motion."""
+def _slosh(arm, st):
+    """Charms with a liquid: its surface is level where the charm hangs still, and swings past and back like a pendulum."""
+    swing, pattern = st.swing, arm.get("cs2_charm_pattern", 0)
+    if swing.world is None or st.dry == pattern:
+        return
+    level = (pattern, arm.cs2studio_charm.slosh, tuple(np.round(swing.surface_up(), 6)), tuple(np.round(swing.world[:3, :3].ravel(), 6)))
+    if level == st.level:
+        return
     mats_ = [s.material for ch in arm.children if ch.type == 'MESH' for s in ch.material_slots
              if s.material is not None and (s.material.get("cs2_expr_g_flTestAgitation") is not None
                                             or s.material.get("cs2_expr_g_vTestGravityDir") is not None)]
     if not mats_:
+        st.dry = pattern
         return
-    # the liquid is a pendulum of its own: pushed by the motion it swings past and back, and calms down slowly
-    push = _felt_up(st, frame, fps, gravity)
-    gain = SLOSH_GAIN * arm.cs2studio_charm.slosh
-    target = Vector((push.x * gain, push.y * gain, push.z))
-    states = st.setdefault("up", {})
-    up, speed = states.get(frame - 1) or (target, Vector())
-    w, dt = 2.0 * math.pi * SLOSH_RATE, 1.0 / (fps * SUBSTEPS)
-    for _ in range(SUBSTEPS):
-        speed = speed + ((target - up) * (w * w) - speed * (2.0 * SLOSH_DAMPING * w)) * dt
-        up = up + speed * dt
-    states[frame] = (up, speed)
-    lean = Vector((up.x, up.y, max(up.z, 0.0)))
-    side = min(math.hypot(lean.x, lean.y) / max(lean.length, 1e-6), 0.77)         # 50 degrees at most from one jolt
-    flat = Vector((lean.x, lean.y, 0.0)).normalized() * side
-    lean = Vector((flat.x, flat.y, math.sqrt(1.0 - side * side)))
-    swing = min(math.hypot(Vector((up.x, up.y)).length, Vector((speed.x, speed.y)).length / w), SLOSH_MOST)
-    stirred = (swing, 0.0, math.sqrt(1.0 - swing * swing))
-    seed01 = pattern_seed(arm.get("cs2_charm_pattern", 0))
+    st.level = level
+    axes = swing.world[:3, :3] / np.maximum(np.linalg.norm(swing.world[:3, :3], axis=0), 1e-9)
+    up = Vector((axes @ swing.surface_up()).tolist())
+    level = Vector((0.0, 0.0, 1.0))
+    up = level + (up - level) * arm.cs2studio_charm.slosh
+    up = up.normalized() if up.length > 1e-6 else level
     for m in mats_:
-        charm_mats.set_slosh(m, lean, seed01, stirred)
+        charm_mats.set_slosh(m, up, pattern_seed(arm.get("cs2_charm_pattern", 0)))
 
 
 def reset_all():
@@ -532,7 +574,37 @@ def _show_pattern(arm, value):
     set_pattern(bpy.context, arm, value)
 
 
+def _answer_value(name, default, kind, path):
+    """(get, set) of a value of the 8 Ball that can have keyframes, like the pattern."""
+    def get(self):
+        return type(default)(self.id_data.get(name, default))
+
+    def put(self, value):
+        arm = self.id_data
+        if arm.get(name, default) == value:
+            return
+        arm[name] = value
+        if not anim.postponed(arm, kind, "cs2studio_charm." + path, value):
+            _show_answer(arm, value)
+    return {"get": get, "set": put}
+
+
+@anim.handles("charm answer")
+def _show_answer(arm, _value):
+    try:
+        set_pattern(bpy.context, arm, int(arm.get("cs2_charm_pattern", 0)))
+    except Exception as e:
+        print("CS2 charm: the answer can't be shown:", e)
+
+
 class CS2STUDIO_CharmProps(bpy.types.PropertyGroup):
+    answer: bpy.props.EnumProperty(name="Answer", items=(("A", "A", "Go A", 2), ("B", "B", "Go B", 1), ("MID", "MID", "Go mid", 0)),
+                                   description="What the 8 Ball says. In the game it changes when you shake it",
+                                   **_answer_value("cs2_charm_answer", 0, "charm answer", "answer"))
+    answer_shown: bpy.props.FloatProperty(name="Answer Shown", min=0.0, max=1.0, subtype='FACTOR',
+                                          description="How far the answer has come up in the window. In the game it is gone after "
+                                                      "a shake and comes back from the first to the third second. Set keyframes for that",
+                                          **_answer_value("cs2_charm_shown", 1.0, "charm answer", "answer_shown"))
     pattern: bpy.props.IntProperty(name="Pattern", min=0, max=100000, get=_pattern_get, set=_pattern_set,
                                    description="The charm's pattern (0-100000). On many charms it changes the "
                                                "colours, on some the glitter, print or liquid")
@@ -540,7 +612,7 @@ class CS2STUDIO_CharmProps(bpy.types.PropertyGroup):
                                     description="Let the charm swing when the weapon moves (simulated on every frame "
                                                 "from the scene's start frame)")
     damping: bpy.props.FloatProperty(name="Damping", default=0.15, min=0.0, max=1.0,
-                                     description="How quickly the swing calms down")
+                                     description="How quickly the swing calms down. 0.15 looks like the game")
     gravity: bpy.props.FloatProperty(name="Gravity", default=1.0, min=0.0, max=5.0,
                                      description="Strength of gravity on the charm")
     slosh: bpy.props.FloatProperty(name="Slosh", default=1.0, min=0.0, max=3.0,

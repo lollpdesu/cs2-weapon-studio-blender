@@ -1,7 +1,7 @@
 bl_info = {
     "name": "CS2 Weapon Studio",
     "author": "Lollp",
-    "version": (2, 2, 2),
+    "version": (3, 0, 0),
     "blender": (5, 3, 0),
     "location": "3D Viewport > Sidebar > CS2 Studio, Properties > Material > CS2 Studio Sticker",
     "description": "CS2 weapons, skins (wear and pattern), StatTrak, name tags and stickers from the game files and inspect links",
@@ -37,9 +37,9 @@ SLOTS = [
     Slot("tex_sticker_nr", "Sticker Normal", ["IMG_StickerNR"], 'Non-Color', "normal_std", hemi_default="normal_hemi"),
     Slot("tex_sticker_rough", "Sticker Roughness (empty = 0.1)", ["IMG_StickerRough"], 'Non-Color', "rough_sticker"),
     Slot("tex_self_illum", "Self Illum Mask", ["IMG_SelfIllum"], 'Non-Color', "black"),
-    Slot("tex_holo_mask", "Holo Mask (R mask, G/B spectrum offset)", ["IMG_SfxLinear"], 'Non-Color', "black"),
+    Slot("tex_holo_mask", "Holo Mask (R mask, G/B spectrum offset)", ["IMG_SfxLinear", "IMG_SfxPoint"], 'Non-Color', "black"),
     Slot("tex_spectrum", "Holo Spectrum", ["IMG_SpectrumLinear"], 'sRGB', "spectrum"),
-    Slot("tex_glitter_mask", "Glitter Mask (white = glitter)", ["IMG_GlitterMask"], 'Non-Color', "black", toggle="Invert Glitter Mask"),
+    Slot("tex_glitter_mask", "Glitter Mask (white = glitter)", ["IMG_GlitterMask", "IMG_GlitterMaskPoint"], 'Non-Color', "black", toggle="Invert Glitter Mask"),
     Slot("tex_glitter_normal", "Glitter Normal (RG)", ["IMG_GlitterPoint", "IMG_GlitterLinear"], 'Non-Color', "glitter"),
     Slot("tex_glitter_normal_mask", "Glitter Normal Mask", ["IMG_GlitterNMaskPoint", "IMG_GlitterNMaskLinear"], 'Non-Color', "white"),
     Slot("tex_scratches", "Sticker Scratches (R)", ["IMG_Scratches"], 'Non-Color', "black"),
@@ -207,14 +207,24 @@ def set_sun_driver(g, sun):
         except (TypeError, RuntimeError):
             pass
     if sun is None:
+        for sock in sun_node.inputs:
+            sock.default_value = 0.0
         return
-    # Direction TO the light = the light object's local +Z axis in world space
+    # Direction TO the light = the light object's local +Z axis in world space, as long as the light it gives next to an
+    # even surrounding of 1
     for i in range(3):
         fc = sun_node.inputs[i].driver_add("default_value")
         drv = fc.driver
-        drv.type = 'AVERAGE'
+        drv.type = 'SCRIPTED'
+        drv.expression = "axis * power * 0.31831"
         for v in list(drv.variables):
             drv.variables.remove(v)
+        power = drv.variables.new()
+        power.name = "power"
+        power.type = 'SINGLE_PROP'
+        power.targets[0].id_type = 'LIGHT'
+        power.targets[0].id = sun.data
+        power.targets[0].data_path = "energy"
         var = drv.variables.new()
         var.name = "axis"
         var.type = 'SINGLE_PROP'
@@ -681,6 +691,19 @@ def register():
     sequence.register()
     weather.register()
     combo.register()
+    from . import agent, bridge, effects, firing, firstperson, glitter, look, pet, repair, saved, trophy, utility
+    agent.register()
+    pet.register()
+    firstperson.register()
+    bridge.register()
+    utility.register()
+    trophy.register()
+    glitter.register()
+    firing.register()
+    effects.register()
+    look.register()
+    repair.register()
+    saved.register()
     bpy.app.handlers.load_post.append(_on_load_post)
     bpy.app.timers.register(_upgrade_current_file, first_interval=0.1)
 
@@ -688,7 +711,19 @@ def register():
 def unregister():
     if _on_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_on_load_post)
-    from . import anim, browser, charms, combo, gloves, sequence, studio_browser, viewmodel, weapon_ui, weather
+    from . import agent, anim, bridge, browser, charms, combo, effects, firing, firstperson, glitter, gloves, look, pet, repair, saved, sequence, studio_browser, trophy, utility, viewmodel, weapon_ui, weather
+    firstperson.unregister()
+    pet.unregister()
+    agent.unregister()
+    look.unregister()
+    effects.unregister()
+    firing.unregister()
+    glitter.unregister()
+    trophy.unregister()
+    utility.unregister()
+    saved.unregister()
+    repair.unregister()
+    bridge.unregister()
     anim.unregister()
     weather.unregister()
     sequence.unregister()
