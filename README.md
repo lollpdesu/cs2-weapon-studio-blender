@@ -6,7 +6,9 @@ It is free. If you want to support it, you can buy me a coffee on Ko-fi.
 
 A Windows program and a Blender add-on for Counter-Strike 2 items. You put an item together in the program, see it in a live 3D view and send it to Blender with one click. Models, skins, sounds and animations are read from your own CS2 install.
 
-![The Items tab with an AK-47, its stickers and charm](docs/items.png)
+![The Items tab with an AK-47, its stickers and charm](docs/images/items.png)
+
+Every feature is explained in the [documentation](docs/README.md).
 
 ## Install
 
@@ -15,7 +17,7 @@ You need Windows, Counter-Strike 2 and Blender 5.3 or newer.
 1. Download `CS2WeaponStudio.exe` from the [latest release](https://github.com/lollpdesu/cs2-weapon-studio-blender/releases/latest) and put it in a folder of its own. There is no installer.
 2. Start it. The file isn't signed, so Windows can show a warning about an unknown publisher the first time. **More info > Run anyway** starts it.
 3. Close Blender and click **File > Settings > Install Add-on**.
-4. Open Blender and switch the add-on on under **Edit > Preferences > Add-ons > CS2 Weapon Studio**. The program then shows *Connected to Blender* at the bottom right.
+4. Open Blender and switch the add-on on under **Edit > Preferences > Add-ons > CS2 Weapon Studio**. The program then shows *Blender 5.3.1 connected* (with your version) at the bottom right.
 
 If you already have version 2 of the add-on, the button is called **Update Add-on**, and step 4 is not needed.
 
@@ -65,7 +67,7 @@ Paste the link of a public inventory, for example `steamcommunity.com/id/name/in
 
 ## Viewmodels
 
-![The Viewmodel tab with a clip sequence](docs/viewmodel.png)
+![The Viewmodel tab with a clip sequence](docs/images/viewmodel.png)
 
 The **Viewmodel** tab shows the weapon in first person, in the arms of any of the 79 agents, with their own gloves or a glove skin.
 
@@ -83,7 +85,7 @@ Sounds, muzzle flash, casings, tracers and the molotov's fire play along and are
 
 ## Agents
 
-![The Agents tab](docs/agents.png)
+![The Agents tab](docs/images/agents.png)
 
 The **Agents** tab shows a whole agent with patches, gloves and a weapon, and all third-person animations for it. **T-Pose** gives you the rig without an animation, to pose and animate it yourself.
 
